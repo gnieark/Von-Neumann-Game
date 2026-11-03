@@ -141,6 +141,7 @@ final class MannyService implements MannyTaskRuntime
         private readonly ?AsteroidTrajectoryRepository $asteroidTrajectories = null,
         private readonly ?GerminationDepotService $germinationDepots = null,
         private readonly ?MannyStorageTransferService $sectorStorageTransfers = null,
+        private readonly ?ProbeInspectionService $probeInspections = null,
     ) {
         $this->bookmarks = $bookmarks ?? new WaypointBookmarkService($items, $sectors);
         $this->crafting = $crafting ?? new MannyCraftingService($mannies, $probes, $items, $storage, $config);
@@ -341,6 +342,7 @@ final class MannyService implements MannyTaskRuntime
                 $this->cargo->waitForStorageSpace($manny, $payload);
             },
             fn(int $mannyId): ?Manny => $this->mannies->findById($mannyId),
+            $this->probeInspections,
         );
         $this->motorizeAsteroidTaskHandler = new MotorizeAsteroidTaskHandler(
             fn(NeumannProbe $probe): mixed => $this->ensureProbeAcceptsMannyOrders($probe),

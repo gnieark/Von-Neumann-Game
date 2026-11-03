@@ -2,7 +2,7 @@ openapi: 3.0.3
 # Internal SQL stock lifecycle/forgotten-Manny migration does not alter public stock representations.
 info:
   title: Von Neumann Game API
-  version: '150'
+  version: '151'
   description: >
     Authenticated endpoints are rate-limited per bearer token using a shared
     sliding window. Whenever the rate limiter is consulted and available,
@@ -359,7 +359,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiVersionResponse'
               example:
-                apiVersion: 150
+                apiVersion: 151
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
   /api/session:
@@ -3230,6 +3230,20 @@ paths:
         Dormant constructs generate a Manny report alert and unlock one probe
         improvement for the inspecting probe. The construct's selected recovery
         scenario is stored in sector data and is not exposed by the API.
+        A foreign probe can be inspected using objectId `probe-{id}`, where id
+        is its public numeric probe ID. Both probes and the Manny must be in
+        the same sector; SCUT never allows remote probe inspection. The duration
+        is twice the configured miningTravelSeconds. Active probes can be
+        inspected but grant no inventory access. Completion exposes only
+        probeReport.activityStatus (active/inactive), never activity dates.
+        An inactive owner (strictly more than 60 UTC days, non-NULL activity)
+        grants knowledge shared by all probes of the inspecting player for
+        that activity reference. A wake-up invalidates it even after another
+        inactivity period. Each completed inspection alerts the victim with
+        the Manny and origin probe names; delivery is idempotent by scheduler
+        event even after the recipient deletes the alert. A disappeared target
+        yields result failed with failureReason target_unavailable, no report
+        or inventory. Inventory projection and cargo transfers are separate.
       parameters:
         - $ref: '#/components/parameters/MannyId'
       requestBody:
@@ -3255,6 +3269,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Foreign probe unknown, own, absent from the sector, or remote Manny (including SCUT).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: Manny unavailable
           content:
@@ -5505,6 +5525,20 @@ paths:
         Dormant constructs generate a Manny report alert and unlock one probe
         improvement for the inspecting probe. The construct's selected recovery
         scenario is stored in sector data and is not exposed by the API.
+        A foreign probe can be inspected using objectId `probe-{id}`, where id
+        is its public numeric probe ID. Both probes and the Manny must be in
+        the same sector; SCUT never allows remote probe inspection. The duration
+        is twice the configured miningTravelSeconds. Active probes can be
+        inspected but grant no inventory access. Completion exposes only
+        probeReport.activityStatus (active/inactive), never activity dates.
+        An inactive owner (strictly more than 60 UTC days, non-NULL activity)
+        grants knowledge shared by all probes of the inspecting player for
+        that activity reference. A wake-up invalidates it even after another
+        inactivity period. Each completed inspection alerts the victim with
+        the Manny and origin probe names; delivery is idempotent by scheduler
+        event even after the recipient deletes the alert. A disappeared target
+        yields result failed with failureReason target_unavailable, no report
+        or inventory. Inventory projection and cargo transfers are separate.
       parameters:
         - $ref: '#/components/parameters/MannyId'
       requestBody:
@@ -5530,6 +5564,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Foreign probe unknown, own, absent from the sector, or remote Manny (including SCUT).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: Manny unavailable
           content:
@@ -8724,13 +8764,59 @@ components:
           type: string
           description: Current-sector planet id receiving the dropped container.
           example: planet-abc123
+    MannyProbeInspectionTask:
+      type: object
+      required: [objectId, target]
+      properties:
+        objectId:
+          type: string
+          pattern: '^probe-[1-9][0-9]*$'
+        target:
+          type: object
+          required: [id, type, name]
+          properties:
+            id:
+              type: string
+              pattern: '^probe-[1-9][0-9]*$'
+            type:
+              type: string
+              enum: [probe]
+            name:
+              type: string
+              description: Public probe name, without absolute coordinates.
+        durationSeconds:
+          type: integer
+          minimum: 1
+        lastTask:
+          type: string
+          enum: [inspecting_sector_object]
+        result:
+          type: string
+          enum: [success, failed]
+        failureReason:
+          type: string
+          enum: [target_unavailable]
+        probeReport:
+          $ref: '#/components/schemas/MannyProbeInspectionReport'
+    MannyProbeInspectionReport:
+      type: object
+      additionalProperties: false
+      required: [activityStatus, message]
+      properties:
+        activityStatus:
+          type: string
+          enum: [active, inactive]
+          description: Binary owner activity state at inspection completion; no timestamp or age is exposed.
+        message:
+          type: string
+          description: Public inspection report, without inventory or private metadata.
     MannyInspectSectorObjectRequest:
       type: object
       required: [objectId]
       properties:
         objectId:
           type: string
-          description: Current-sector inspectable object id.
+          description: Current-sector inspectable object id, or probe-{id} for a locally present foreign probe. The decimal probe id is positive and has no leading zero.
     MannyRecoverStorageContainerRequest:
       type: object
       required: [objectId]
@@ -8941,7 +9027,12 @@ components:
           description: Estimated ISO-8601 completion time for the current task, or null when idle.
         task:
           description: >
-            Current task payload. Completed detached-container inspections expose
+            Current task payload. Probe inspections use target.type=probe and
+            target.id=probe-{id}. On successful completion probeReport has the
+            MannyProbeInspectionReport shape; unavailable targets have result=failed
+            and failureReason=target_unavailable. Actor names frozen for delivery
+            are internal and omitted from this payload.
+            Completed detached-container inspections expose
             `containerReport.mannies`, an array of AbandonedContainerManny entries.
             Recovery tasks may carry `reservedDetachedContainer.mannyId` when
             recovering an individual occupant. When currentTask is mining, this payload has
@@ -8957,6 +9048,7 @@ components:
           anyOf:
             - $ref: '#/components/schemas/MannyMiningTask'
             - $ref: '#/components/schemas/MannyWaitingForSpaceTask'
+            - $ref: '#/components/schemas/MannyProbeInspectionTask'
             - type: object
               additionalProperties: true
             - type: array

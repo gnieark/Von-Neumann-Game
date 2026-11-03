@@ -83,6 +83,7 @@ final class MannyPublicPresenter
         $payload = $manny->taskPayload;
         unset(
             $payload['snapshot'],
+            $payload['inspectionActor'],
             $payload['consumedKit'],
             $payload['targetSector'],
             $payload[Manny::TASK_SCHEDULED_RUN_AT_PAYLOAD_KEY],

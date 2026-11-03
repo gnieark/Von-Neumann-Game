@@ -69,6 +69,48 @@ final class SectorStorageTransferRepository
         if ($query->rowCount() !== 1) { throw new \RuntimeException('Transfer terminal transition invariant violated.'); }
     }
 
+    /** Called in the acceptance transaction after creating a container-source transfer. */
+    public function recordProbeSource(int $id, int $probeId, int $playerId, string $activityAt): void
+    {
+        $this->requireTransaction();
+        $query = $this->pdo->prepare("UPDATE sector_storage_transfers SET source_probe_id=?,source_player_id=?,source_activity_at=? WHERE id=? AND status='queued' AND external_storage_kind='container' AND direction='from_storage' AND source_probe_id IS NULL AND source_player_id IS NULL AND source_activity_at IS NULL");
+        $query->execute([$probeId, $playerId, $activityAt, $id]);
+        if ($query->rowCount() !== 1) { throw new \RuntimeException('Transfer source registration invariant violated.'); }
+    }
+
+    /** Candidate cleanup is bounded; each row must still be conditionally invalidated. */
+    public function pendingForSourcePlayer(int $playerId, int $limit = 100): array
+    {
+        $limit = max(1, min(100, $limit));
+        $query = $this->pdo->prepare("SELECT * FROM sector_storage_transfers WHERE source_player_id=? AND status='queued' AND reservations_released_at IS NULL ORDER BY id LIMIT $limit");
+        $query->execute([$playerId]);
+        return $query->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function invalidateQueued(int $id, string $reason, string $now): bool
+    {
+        $this->requireTransaction();
+        $query = $this->pdo->prepare("UPDATE sector_storage_transfers SET invalidated_at=?,invalidation_reason=?,version=version+1,updated_at=? WHERE id=? AND status='queued' AND invalidated_at IS NULL");
+        $query->execute([$now, $reason, $now, $id]);
+        return $query->rowCount() === 1;
+    }
+
+    /** Invoke release inside the same transaction; an exception must roll back the marker too. */
+    public function releaseInvalidatedOnce(int $id, string $now, callable $release): bool
+    {
+        $this->requireTransaction();
+        $query = $this->pdo->prepare("UPDATE sector_storage_transfers SET reservations_released_at=?,version=version+1,updated_at=? WHERE id=? AND status='queued' AND invalidated_at IS NOT NULL AND reservations_released_at IS NULL");
+        $query->execute([$now, $now, $id]);
+        if ($query->rowCount() !== 1) { return false; }
+        $release();
+        return true;
+    }
+
+    private function requireTransaction(): void
+    {
+        if (!$this->pdo->inTransaction()) { throw new \LogicException('Transfer invalidation requires an owning transaction.'); }
+    }
+
     public function activeMannyPublicIds(string $root, int|string $id): array
     {
         $column = match ($root) {

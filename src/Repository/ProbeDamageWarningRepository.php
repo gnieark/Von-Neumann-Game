@@ -198,6 +198,16 @@ final class ProbeDamageWarningRepository
         return $this->findById((int) $this->pdo->lastInsertId()) ?? throw new \RuntimeException('Probe anomaly alert creation failed.');
     }
 
+    /** Caller owns the durable delivery proof; do not coalesce distinct inspections by text. */
+    public function createProbeInspectionAlert(int $probeId, SectorCoordinates $sector, string $objectId, string $label, string $message, string $now): ProbeDamageWarning
+    {
+        $stmt = $this->pdo->prepare("INSERT INTO probe_damage_warnings
+            (probe_id,movement_id,type,status,phase,scheduled_at,sector_x,sector_y,sector_z,container_id,container_label,object_id,risk_percent,additional_container_count,message,created_at,updated_at)
+            VALUES(?,NULL,'manny_report','unread','manny_report',?,?,?,?,'probe',?,?,0,0,?,?,?)");
+        $stmt->execute([$probeId, $now, $sector->getX(), $sector->getY(), $sector->getZ(), $label, $objectId, $message, $now, $now]);
+        return $this->findById((int) $this->pdo->lastInsertId()) ?? throw new \RuntimeException('Inspection alert creation failed.');
+    }
+
     public function createMannyReportAlert(
         int $probeId,
         SectorCoordinates $sector,

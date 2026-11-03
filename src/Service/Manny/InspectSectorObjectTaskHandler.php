@@ -66,6 +66,7 @@ final class InspectSectorObjectTaskHandler implements TaskHandlerInterface
         private readonly \Closure $placeMannyOnProbe,
         private readonly \Closure $waitForStorageSpace,
         private readonly \Closure $findMannyById,
+        private readonly ?\VonNeumannGame\Service\ProbeInspectionService $probeInspections,
     ) {
     }
 
@@ -88,9 +89,14 @@ final class InspectSectorObjectTaskHandler implements TaskHandlerInterface
         }
 
         $taskSector = $manny->sector ?? $probe->currentSector;
-        $sector = ($this->getOrCreateSector)($taskSector);
-        $target = ($this->findInspectableSectorObject)($sector, $objectId, $probe->playerId);
-        if (!$target instanceof UniverseObject) {
+        $isProbe = str_starts_with($objectId, 'probe-');
+        if ($isProbe) {
+            $target = ($this->probeInspections ?? throw new \LogicException('Probe inspection service required.'))->target($probe, $manny, $objectId, new \DateTimeImmutable('now', new \DateTimeZone('UTC')));
+        } else {
+            $sector = ($this->getOrCreateSector)($taskSector);
+            $target = ($this->findInspectableSectorObject)($sector, $objectId, $probe->playerId);
+        }
+        if (!$target instanceof UniverseObject && !$target instanceof NeumannProbe) {
             throw new MannyActionException(422, 'invalid_sector_object_target', 'This object cannot be inspected by a Manny.');
         }
 
@@ -107,9 +113,10 @@ final class InspectSectorObjectTaskHandler implements TaskHandlerInterface
         $manny->taskPayload = [
             'objectId' => $objectId,
             'durationSeconds' => $durationSeconds,
-            'target' => ($this->targetArray)($target),
+            'target' => $isProbe ? $this->probeInspections->publicTarget($target) : ($this->targetArray)($target),
             'targetMode' => $target instanceof SectorDetachedContainer ? $target->getMode() : null,
-        ] + ($detection !== null ? ['artificialObjectDetected' => $detection] : []);
+        ] + ($isProbe ? ['inspectionActor' => $this->probeInspections->actorNames($probe, $manny)] : [])
+            + ($detection !== null ? ['artificialObjectDetected' => $detection] : []);
         ($this->releaseMannyFromStorage)($manny);
         ($this->removeMannyFromSector)($manny);
         ($this->saveManny)($manny);
@@ -123,23 +130,37 @@ final class InspectSectorObjectTaskHandler implements TaskHandlerInterface
             return $manny;
         }
 
-        $sector = ($this->getOrCreateSector)($manny->sector ?? $probe->currentSector);
         $objectId = (string) ($manny->taskPayload['objectId'] ?? '');
-        $target = ($this->findInspectableSectorObject)($sector, $objectId, $probe->playerId);
-        $detection = ($target instanceof Asteroid || $target instanceof DormantConstruct)
-            ? ($this->hiddenDetachedContainerDetection)($sector, $objectId, $probe->playerId)
-            : null;
+        $isProbe = ($manny->taskPayload['target']['type'] ?? null) === 'probe';
+        $probeReport = null;
+        $target = null;
+        $probeAvailable = false;
+        if ($isProbe) {
+            try {
+                $probeReport = ($this->probeInspections ?? throw new \LogicException('Probe inspection service required.'))->complete($probe, $manny, $objectId, $now);
+                $probeAvailable = true;
+            } catch (MannyActionException $error) {
+                if ($error->errorCode !== 'not_found') { throw $error; }
+                $target = null;
+            }
+            $detection = null;
+        } else {
+            $sector = ($this->getOrCreateSector)($manny->sector ?? $probe->currentSector);
+            $target = ($this->findInspectableSectorObject)($sector, $objectId, $probe->playerId);
+            $detection = ($target instanceof Asteroid || $target instanceof DormantConstruct)
+                ? ($this->hiddenDetachedContainerDetection)($sector, $objectId, $probe->playerId) : null;
+        }
         $result = [
             'lastTask' => Manny::TASK_INSPECTING_SECTOR_OBJECT,
-            'result' => 'success',
-            'objectId' => $objectId,
+            'result' => 'success', 'objectId' => $objectId,
             'target' => $manny->taskPayload['target'] ?? null,
-        ] + ($detection !== null ? ['artificialObjectDetected' => $detection] : []);
+        ] + ($probeReport !== null ? ['probeReport' => $probeReport] : [])
+            + ($detection !== null ? ['artificialObjectDetected' => $detection] : []);
         $reportScheduledAt = is_string($manny->taskEndsAt) && trim($manny->taskEndsAt) !== ''
             ? $manny->taskEndsAt
             : null;
 
-        if ($target === null) {
+        if (($isProbe && !$probeAvailable) || (!$isProbe && $target === null)) {
             $result['result'] = 'failed';
             $result['failureReason'] = 'target_unavailable';
         } elseif ($target instanceof SectorDetachedContainer) {

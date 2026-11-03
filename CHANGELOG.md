@@ -2,6 +2,16 @@
 
 Toutes les modifications notables de Von Neumann Game seront documentées ici, avec une attention particulière aux changements qui peuvent impacter les frontends et les intégrations API.
 
+## 2026-11-03
+
+### Added
+
+- API **v151**, vampirisme lot V3 : `inspect-sector-object` accepte les sondes adverses locales sous l'identifiant `probe-{id}`. Une Manny et la durée commune d'inspection sont conservées. Le résultat indique seulement actif/inactif ; une cible inactive ouvre la connaissance partagée, une cible active ne donne aucun droit. Chaque inspection terminée notifie la victime en nommant la Manny et sa sonde d'origine, avec preuve persistante par événement/destinataire, même après suppression des alertes. Connaissance, alertes, tâche et acquittement partagent la transaction du worker. L'accès distant via SCUT est refusé pour cette cible. Les stocks et transferts adverses restent aux lots suivants ; aucune migration supplémentaire à V1. Détails : `docs/probe-inspections.md`.
+
+- Vampirisme, lot V2 : service interne commun d'accès aux sources de sondes, horloge injectable, seuil strict de 60 jours UTC et connaissance liée à la référence d'activité du propriétaire. Résolution canonique des identifiants `probe-{id}-container-{UID complet}`, distinction des refus et protection de la cargaison exclue. Aucun branchement HTTP ni traitement ajouté aux écritures d'activité ; contrat API inchangé (v150). Inspections et transferts restent à raccorder dans les lots suivants.
+
+- Vampirisme, lot V1 : persistance des inspections partagées, références de source et d'invalidation des transferts, preuves de livraison d'alertes et trace d'initialisation unique de l'activité. Migration de structure et initialisation de mise en service séparées, simulation par défaut et sauvegarde obligatoire avant application sous maintenance. Les nouveaux comptes initialisent leur activité à leur création. Contrat API inchangé (v150) ; inspection et prélèvement adverses restent à implémenter. Procédure et limites : `docs/probe-looting-migrations.md`.
+
 ## 2026-10-26
 
 ### Fixed

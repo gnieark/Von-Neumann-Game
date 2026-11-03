@@ -2728,7 +2728,11 @@ $storageTransfers = new \VonNeumannGame\Service\SectorStorageTransferService($st
 $auth = new AuthService($players, $authMethods, $probes, $sessions, $visitedSectors, $storage, 7, $mannies, $apiKeys, $sectorService);
 $missionService = new MissionService($missions, $messages, [], 'api-test-world', $sectorService, $probes, $players);
 $bookmarkService = new WaypointBookmarkService($items, $sectorService);
-$mannyService = new MannyService($mannies, $probes, $sectorService, $items, $storage, bookmarks: $bookmarkService, missions: $missionService, scut: $scut, alerts: $damageWarnings, improvements: $probeImprovements, scheduledEvents: $scheduledEvents, movements: $movements, asteroidTrajectories: $asteroidTrajectories, germinationDepots: $germinationDepots, sectorStorageTransfers: $mannyStorageTransfers);
+$probeInspections = new \VonNeumannGame\Service\ProbeInspectionService(
+    new \VonNeumannGame\Service\ProbeLootingAccessService($probes, $players, new \VonNeumannGame\Repository\PlayerProbeInspectionRepository($pdo), $storageContainers),
+    new \VonNeumannGame\Repository\ProbeLootingAlertDeliveryRepository($pdo), $damageWarnings, $movements, $storageTransaction,
+);
+$mannyService = new MannyService($mannies, $probes, $sectorService, $items, $storage, bookmarks: $bookmarkService, missions: $missionService, scut: $scut, alerts: $damageWarnings, improvements: $probeImprovements, scheduledEvents: $scheduledEvents, movements: $movements, asteroidTrajectories: $asteroidTrajectories, germinationDepots: $germinationDepots, sectorStorageTransfers: $mannyStorageTransfers, probeInspections: $probeInspections);
 $reinstantiation = new ProbeReinstantiationService(new \VonNeumannGame\Repository\ProbeReinstantiationRepository($pdo), $players, $probes, $mannies, $visitedSectors, $storage, $sectorService, $damageWarnings, sectorChanges: new \VonNeumannGame\Service\OthersSectorService(new \VonNeumannGame\Repository\Storage\SectorEffectRepository($pdo), new \VonNeumannGame\Service\SectorEffectService(new \VonNeumannGame\Repository\Storage\SectorEffectRepository($pdo), new \VonNeumannGame\Repository\ScheduledEventRepository($pdo), $sectorService), $sectorService), mannyService: $mannyService);
 $movementService = new ProbeMovementService($probes, $movements, $visitedSectors, $scheduledEvents, $sectorService, mannies: $mannies, storage: $storage, damageWarnings: $damageWarnings, missions: $missionService, improvements: $probeImprovements, reinstantiation: $reinstantiation, scut: $scut, worldSeed: 'api-test-world', sectorStorageTransfers: $mannyStorageTransfers);
 $asteroidTrajectoryService = new AsteroidTrajectoryService(
@@ -4840,9 +4844,12 @@ $test->assertEquals(404, $missingDefaultProbe->status, 'PATCH /api/probe/{probeI
 
 $apiVersion = $kernel->handle('GET', '/api/version');
 $test->assertEquals(200, $apiVersion->status, 'GET /api/version is public');
-$test->assertEquals(150, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
+$test->assertEquals(151, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
 $test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiDocument['info']['version'] ?? null, 'main OpenAPI version matches the public API version');
 $test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiOthersDocument['info']['version'] ?? null, 'Others OpenAPI version matches the public API version');
+$test->assertEquals(['active', 'inactive'], $openApiDocument['components']['schemas']['MannyProbeInspectionReport']['properties']['activityStatus']['enum'] ?? null, 'inspection report contract exposes only binary owner activity');
+$test->assertEquals(false, $openApiDocument['components']['schemas']['MannyProbeInspectionReport']['additionalProperties'] ?? null, 'inspection report schema rejects extra private fields');
+$test->assertEquals(['probe'], $openApiDocument['components']['schemas']['MannyProbeInspectionTask']['properties']['target']['properties']['type']['enum'] ?? null, 'OpenAPI defines the probe inspection task target');
 $test->assertEquals($apiVersion->body['apiVersion'] ?? null, $openApiDocument['paths']['/api/version']['get']['responses']['200']['content']['application/json']['example']['apiVersion'] ?? null, 'OpenAPI version example matches the public API response');
 $othersForbidden = $kernel->handle('GET', '/api/others', $multiProbeHeaders);
 $test->assertEquals(403, $othersForbidden->status, 'Others branch rejects an authenticated account without the canonical permission');
@@ -5555,6 +5562,17 @@ if ($createdProbe !== null) {
         $test->assertEquals($cliInventoryProbe->id, $players->findById($cliInventoryPlayer->id)?->defaultProbeId, 'add-drone-probe CLI keeps the existing default probe');
     }
 
+    // The random home sector may already contain usable deuterium, including
+    // in orbit. Prepare the assistance scenario explicitly in canonical SQL
+    // stocks, keeping the sector's other resources and objects intact.
+    $deuteriumSector = $sectorService->getOrCreateSector($createdProbe->currentSector);
+    $deuteriumSector->mapMineables(static function (array $object): array {
+        if ($object['type'] === 'asteroid') {
+            $object['resourceAmounts'][ResourceComposition::DEUTERIUM] = 0.0;
+        }
+        return $object;
+    });
+    $saveSectorFixture($deuteriumSector);
     $pdo->prepare('UPDATE neumann_probes SET deuterium_stock = 9 WHERE id = :id')->execute(['id' => $createdProbe->id]);
     $deuteriumAsteroidCommand = escapeshellarg(PHP_BINARY)
         . ' ' . escapeshellarg($root . '/scripts/add-deuterium-asteroid-alert.php')
@@ -5572,7 +5590,7 @@ if ($createdProbe !== null) {
         static fn($object): bool => $object instanceof Asteroid
             && ($object->toArray()['resourceAmounts']['deuterium'] ?? 0.0) === 12.5,
     ));
-    $test->assert(count($deuteriumAsteroids) >= 1, 'deuterium asteroid CLI persists a mineable asteroid in the current sector');
+    $test->assertEquals(1, count($deuteriumAsteroids), 'deuterium asteroid CLI persists exactly one mineable asteroid in the current sector');
     $deuteriumAsteroidData = $deuteriumAsteroids[0]->toArray();
     $test->assert(is_string($deuteriumAsteroidData['name'] ?? null) && preg_match('/\ADeut [a-f0-9]{4}\z/', (string) $deuteriumAsteroidData['name']) === 1, 'deuterium asteroid CLI gives the asteroid a public content/hash name');
     $test->assert(!str_contains(strtolower(json_encode($deuteriumAsteroidData, JSON_THROW_ON_ERROR)), 'debug'), 'deuterium asteroid CLI does not expose debug wording on the asteroid');
@@ -6084,7 +6102,7 @@ $activityPlayer = $auth->registerPlayerWithPassword('activity-tracking', 'secret
 $activityProbe = $probes->findByPlayerId($activityPlayer->id) ?? throw new RuntimeException('Activity probe missing.');
 $activitySession = $kernel->handle('POST', '/api/session', [], json_encode(['username' => 'activity-tracking', 'password' => 'secret'], JSON_THROW_ON_ERROR));
 $activityHeaders = ['Authorization' => 'Bearer ' . $activitySession->body['token']];
-$test->assertEquals(null, $players->findById($activityPlayer->id)?->lastGameActionAt, 'registration and session creation do not invent a game action');
+$test->assertEquals($activityPlayer->createdAt, $players->findById($activityPlayer->id)?->lastGameActionAt, 'registration initializes protection and session creation preserves it');
 $activityOldDate = '2000-01-01T00:00:00+00:00';
 $setActivityDate = $pdo->prepare('UPDATE players SET last_game_action_at = :date WHERE id = :id');
 $otherPlayerActivity = $players->findById($player->id)?->lastGameActionAt;
@@ -7896,6 +7914,12 @@ if ($detachProbe !== null && $detachMannyId !== '') {
         $test->assertEquals('success', $remoteScutInspectCompletedManny['task']['result'] ?? null, 'completed remote same-SCUT inspection records its result');
         $test->assertEquals('scut_network', $remoteScutInspectCompletedManny['taskVisibility'] ?? null, 'completed remote same-SCUT inspection remains visible through SCUT telemetry');
         $test->assertEquals(SectorManny::STATE_FORGOTTEN, $remoteScutInspectedSector->findObjectById(SectorManny::objectIdForUid($detachSecondMannyId))?->toArray()['state'] ?? null, 'completed remote same-SCUT inspection keeps the Manny forgotten in its sector');
+        $remoteInspectionVictimPlayer = $players->createPlayer('v3-remote-inspection-victim', null);
+        $remoteInspectionVictim = $probes->createForPlayer($remoteInspectionVictimPlayer->id, 'SCUT inspection victim', $remoteScutInspectedSector->getCoordinates());
+        $remoteProbeInspect = $kernel->handle('POST', '/api/probe/mannies/' . rawurlencode($detachSecondMannyId) . '/inspect-sector-object', $detachHeaders,
+            json_encode(['objectId' => 'probe-' . $remoteInspectionVictim->id], JSON_THROW_ON_ERROR));
+        $test->assertEquals(404, $remoteProbeInspect->status, 'same-SCUT remote inspection cannot target a foreign probe');
+        $test->assertEquals(null, $mannies->findById($remoteScutInspectMannyDbId)->currentTask, 'rejected SCUT probe inspection leaves Manny idle');
         $moveDetachProbe($detachProbe->currentSector);
 
         $inspectHidden = $kernel->handle('POST', '/api/probe/mannies/' . rawurlencode($detachThirdMannyId) . '/inspect-sector-object', $detachHeaders, json_encode([
@@ -12667,6 +12691,11 @@ $test->assert(PersistenceArchitecture::violations('<?php class R { public functi
 $test->assertEquals([], PersistenceArchitecture::violations('<?php // $pdo->query("SELECT * FROM x");', false), 'architecture guard ignores SQL mentioned in comments');
 require __DIR__ . '/Support/StorageBudgetTests.php';
 require __DIR__ . '/Support/CollectiveDepotMigrationTests.php';
+require __DIR__ . '/Support/ProbeLootingPersistenceTests.php';
+$lootingTestDb = new PDO('sqlite::memory:', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+$lootingTestDb->exec('PRAGMA foreign_keys=ON');
+$runProbeLootingPersistenceTests($lootingTestDb, static fn(bool $ok, string $message) => $test->assert($ok, $message));
+require __DIR__ . '/Support/ProbeLootingMaintenanceCliTests.php';
 require __DIR__ . '/Support/GerminationDepotTests.php';
 require __DIR__ . '/Support/OthersAnomalyAlertMigrationTests.php';
 require __DIR__ . '/Support/SectorStorageHttpTests.php';
@@ -12674,5 +12703,6 @@ require __DIR__ . '/Support/OthersRepairTests.php';
 require __DIR__ . '/Support/OthersDestructionTests.php';
 require __DIR__ . '/Support/OthersPersistenceTests.php';
 require __DIR__ . '/Support/TeleportProbeTests.php';
+require __DIR__ . '/Support/ProbeInspectionHttpTests.php';
 removeDirectory($tmp);
 exit($test->finish());

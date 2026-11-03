@@ -17,8 +17,8 @@ final class PlayerRepository
         $homeSector ??= SectorCoordinates::origin();
         $now = gmdate('c');
         $stmt = $this->pdo->prepare(
-            'INSERT INTO players (username, display_name, password_hash, default_probe_id, home_sector_x, home_sector_y, home_sector_z, created_at, updated_at)
-             VALUES (:username, :display_name, :password_hash, NULL, :x, :y, :z, :created_at, :updated_at)'
+            'INSERT INTO players (username, display_name, password_hash, default_probe_id, home_sector_x, home_sector_y, home_sector_z, last_game_action_at, created_at, updated_at)
+             VALUES (:username, :display_name, :password_hash, NULL, :x, :y, :z, :activity_at, :created_at, :updated_at)'
         );
         $stmt->execute([
             'username' => $username,
@@ -27,6 +27,7 @@ final class PlayerRepository
             'x' => $homeSector->getX(),
             'y' => $homeSector->getY(),
             'z' => $homeSector->getZ(),
+            'activity_at' => $now,
             'created_at' => $now,
             'updated_at' => $now,
         ]);

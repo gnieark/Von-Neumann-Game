@@ -1010,7 +1010,7 @@ final class SchemaInitializer
             "CREATE INDEX IF NOT EXISTS idx_forum_messages_post_recent ON forum_messages(post_id, created_at, id)",
         ];
 
-        $statements = [...$statements, ...$this->detachedMannyStatements(), $this->othersKnownDepotsStatement(), ...$this->sectorStorageStatements()];
+        $statements = [...$statements, ...$this->detachedMannyStatements(), $this->othersKnownDepotsStatement(), ...$this->sectorStorageStatements(), ...$this->probeLootingStatements()];
 
         $statements = array_values(array_filter($statements, static fn(string $statement): bool => $statement !== ''));
 
@@ -1019,6 +1019,38 @@ final class SchemaInitializer
         }
 
         return array_map(fn(string $statement): string => $this->withMysqlEngine($statement), $statements);
+    }
+
+    /** Canonical additions; existing installations use the explicit maintenance migration. */
+    public function probeLootingTransferColumns(): array
+    {
+        $text = $this->driver === 'mysql' ? 'VARCHAR(255) NULL' : 'TEXT NULL';
+        return ['source_probe_id' => 'INTEGER NULL', 'source_player_id' => 'INTEGER NULL',
+            'source_activity_at' => $text, 'invalidated_at' => $text,
+            'invalidation_reason' => $text, 'reservations_released_at' => $text];
+    }
+
+    public function probeLootingStatements(): array
+    {
+        $text = $this->driver === 'mysql' ? 'VARCHAR(255)' : 'TEXT';
+        $statements = [
+            "CREATE TABLE IF NOT EXISTS player_probe_inspections (
+                player_id INTEGER NOT NULL, probe_id INTEGER NOT NULL,
+                inspected_at $text NOT NULL, observed_activity_at $text NOT NULL,
+                PRIMARY KEY(player_id,probe_id),
+                FOREIGN KEY(player_id) REFERENCES players(id) ON DELETE CASCADE,
+                FOREIGN KEY(probe_id) REFERENCES neumann_probes(id) ON DELETE CASCADE)",
+            "CREATE INDEX IF NOT EXISTS idx_probe_inspections_target ON player_probe_inspections(probe_id,player_id)",
+            "CREATE TABLE IF NOT EXISTS probe_looting_alert_deliveries (
+                event_key $text NOT NULL, probe_id INTEGER NOT NULL, delivered_at $text NOT NULL,
+                PRIMARY KEY(event_key,probe_id))",
+            "CREATE TABLE IF NOT EXISTS probe_looting_activity_initialization (
+                initialization_key $text PRIMARY KEY, initialized_at $text NOT NULL,
+                player_count INTEGER NOT NULL CHECK(player_count>=0))",
+            "CREATE INDEX IF NOT EXISTS idx_sector_transfers_source_probe ON sector_storage_transfers(source_probe_id,status,id)",
+            "CREATE INDEX IF NOT EXISTS idx_sector_transfers_source_player ON sector_storage_transfers(source_player_id,status,id)",
+        ];
+        return $this->driver === 'mysql' ? array_map($this->withMysqlEngine(...), $statements) : $statements;
     }
 
     /** Canonical fleet depot knowledge schema, also used by the explicit migration. */
@@ -1155,6 +1187,9 @@ final class SchemaInitializer
     /** Canonical storage schema, also used by the explicit migration. */
     public function sectorStorageStatements(): array
     {
+        $lootingColumns = [];
+        foreach ($this->probeLootingTransferColumns() as $name => $definition) { $lootingColumns[] = "$name $definition"; }
+        $lootingColumns = implode(",\n", $lootingColumns);
         $id = $this->driver === 'mysql' ? 'INT AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
         $text = $this->driver === 'mysql' ? 'VARCHAR(255) COLLATE utf8mb4_bin' : 'TEXT';
         $number = $this->driver === 'mysql' ? 'DOUBLE' : 'REAL';
@@ -1199,14 +1234,14 @@ final class SchemaInitializer
                 actor_kind $text NOT NULL CHECK(actor_kind IN ('others_auxiliary','others_ship','manny')),
                 actor_public_id $text NOT NULL, others_ship_id INTEGER NULL, probe_id INTEGER NULL,
                 others_action_id INTEGER NULL UNIQUE, manny_id INTEGER NULL,
-                external_storage_kind $text NOT NULL CHECK(external_storage_kind IN ('depot','detached')),
+                external_storage_kind $text NOT NULL CHECK(external_storage_kind IN ('depot','detached','container')),
                 external_storage_id $text NOT NULL, object_public_id $text NULL, container_id INTEGER NULL, container_public_id $text NULL,
                 direction $text NOT NULL CHECK(direction IN ('to_storage','from_storage')),
                 status $text NOT NULL CHECK(status IN ('queued','succeeded','failed','canceled')),
                 version INTEGER NOT NULL DEFAULT 1, manifest_json TEXT NOT NULL,
                 resources_json TEXT NOT NULL, items_json TEXT NOT NULL,
                 started_at $text NOT NULL, ends_at $text NOT NULL,
-                result_json TEXT NULL, error_json TEXT NULL, updated_at $text NOT NULL
+                result_json TEXT NULL, error_json TEXT NULL, $lootingColumns, updated_at $text NOT NULL
             )",
             "CREATE INDEX IF NOT EXISTS idx_sector_transfers_actor ON sector_storage_transfers(actor_kind,actor_public_id,status)",
             "CREATE INDEX IF NOT EXISTS idx_sector_transfers_ship ON sector_storage_transfers(others_ship_id,status)",
