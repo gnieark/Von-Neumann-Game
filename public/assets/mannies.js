@@ -263,6 +263,10 @@
             return tr("reservedStorageContainerDetach", "This container is reserved for an active craft and cannot be detached.");
         }
 
+        if (form && (form.classList.contains("manny-sector-storage-form") || form.classList.contains("manny-external-deuterium-form"))
+            && ["target_reactivated", "inspection_required", "protected_cargo", "not_found", "insufficient_target_resources", "insufficient_resources", "inventory_changed"].includes(error?.errorCode)) {
+            return storageFailureReason(error.errorCode);
+        }
         return (error && error.message) || tr("requestDenied", "Request denied");
     }
 
@@ -415,6 +419,7 @@
     function locationTypeLabel(type) {
         return {
             "probe": tr("tabProbe", "Probe"),
+            "probe_storage": tr("sectorStorageProbe", "Inspected probe container"),
             "sector": tr("sector", "Sector"),
         }[type] || type || "-";
     }
@@ -976,6 +981,14 @@
         (Array.isArray(objects) ? objects : [])
             .filter((object) => object && object.type === "dormant_construct" && object.id)
             .forEach(add);
+        // The local probe list is separate from sector.objects. Probe storage
+        // projections are read-only inventory entries, never inspection targets.
+        if (objects === state.currentSectorObjects) {
+            (Array.isArray(state.currentSectorProbes) ? state.currentSectorProbes : [])
+                .filter((probe) => probe && Number.isInteger(Number(probe.id)) && Number(probe.id) > 0
+                    && Number(probe.id) !== Number(state.currentProbeId) && probe.owned !== true)
+                .forEach((probe) => add({id: "probe-" + probe.id, type: "probe", name: probe.name || tr("tabProbe", "Sonde")}));
+        }
 
         return targets;
     }
@@ -2068,6 +2081,41 @@
         return `<section class="manny-task-panel"><button type="button" class="sector-storage-report" data-transfer-id="${escaped(transferId)}">${escaped(tr("viewStorageReport", "Voir le bilan du transfert"))}</button><div class="sector-storage-report-result" aria-live="polite"></div></section>`;
     }
 
+    function storageFailureReason(code, message) {
+        return ({
+            target_reactivated: tr("sectorStorageTargetReactivated", "Cette sonde s’est réveillée : son inventaire n’est plus accessible."),
+            inspection_required: tr("sectorStorageInspectionRequired", "Inspectez de nouveau cette sonde avant de consulter ses containers."),
+            protected_cargo: tr("sectorStorageProtectedCargo", "Ce contenu est protégé et ne peut pas être prélevé."),
+            technical_failure: tr("sectorStorageTechnicalFailure", "Le transfert a été abandonné après une erreur technique."),
+            source_unavailable: tr("sectorStorageSourceUnavailable", "Ce stockage n’est plus accessible."),
+            not_found: tr("sectorStorageSourceUnavailable", "Ce stockage n’est plus accessible."),
+            insufficient_target_resources: tr("sectorStorageInventoryChanged", "Le contenu a changé. Actualisez l’inventaire avant de réessayer."),
+            insufficient_resources: tr("sectorStorageInventoryChanged", "Le contenu a changé. Actualisez l’inventaire avant de réessayer."),
+            inventory_changed: tr("sectorStorageInventoryChanged", "Le contenu a changé. Actualisez l’inventaire avant de réessayer."),
+            destination_unavailable: tr("sectorStorageDestinationUnavailable", "Le container de destination n’est plus disponible."),
+            cargo_unavailable: tr("sectorStorageCargoUnavailable", "La cargaison réservée n’est plus disponible."),
+            actor_unavailable: tr("sectorStorageActorUnavailable", "La Manny ou sa sonde n’est plus disponible."),
+            recalled: tr("sectorStorageRecalled", "La Manny a été rappelée."),
+            manny_destroyed: tr("sectorStorageMannyDestroyed", "La Manny a été détruite."),
+            carrier_departure: tr("sectorStorageCarrierDeparture", "La sonde porteuse a quitté le secteur."),
+        })[code] || message || tr("storageFailed", "Transfert interrompu");
+    }
+
+    function renderProbeInspectionReport(task) {
+        if (!task || task.lastTask !== "inspecting_sector_object" || task.target?.type !== "probe") return "";
+        const report = task.probeReport;
+        const message = task.failureReason === "technical_failure"
+            ? tr("probeInspectionTechnicalFailure", "L’inspection a été interrompue. La Manny revient automatiquement.")
+            : task.failureReason === "target_unavailable"
+                ? tr("probeInspectionTargetUnavailable", "Cette sonde n’est plus disponible pour l’inspection.")
+                : report?.activityStatus === "inactive"
+                    ? tr("probeInspectionInactive", "Cette sonde est inactive. Vous pouvez consulter ses containers.")
+                    : report?.activityStatus === "active"
+                        ? tr("probeInspectionActive", "Cette sonde est active. Son inventaire n’est pas accessible.")
+                        : "";
+        return message ? `<section class="manny-task-panel"><h4>${escaped(tr("probeInspectionReport", "Rapport d’inspection"))}</h4><p>${escaped(message)}</p></section>` : "";
+    }
+
     function renderMannyTaskPanel(manny) {
         const payload = manny.task || {};
         const progress = progressValueHtml(manny);
@@ -2650,13 +2698,21 @@
         ));
     }
 
+    function updateProbeStorageDirection(form) {
+        if (!form) return;
+        const probeStorage = form.elements.objectId?.selectedOptions[0]?.dataset.probeStorage === "true";
+        const deposit = form.elements.direction?.querySelector('option[value="to_storage"]');
+        if (deposit) deposit.disabled = probeStorage;
+        if (probeStorage) form.elements.direction.value = "from_storage";
+    }
+
     function renderSectorStorageTransferForm() {
         const targets = sectorStorageTargets();
-        const options = targets.map((target) => `<option value="${escaped(target.id)}">${escaped(target.name || target.id)}</option>`).join("");
+        const options = targets.map((target) => `<option value="${escaped(target.id)}" ${target.type === "probe_storage" ? "data-probe-storage=\"true\"" : ""}>${escaped(target.name || target.id)}</option>`).join("");
         const containers = currentStorageContainers().map((container) => `<option value="${escaped(container.id)}">${escaped(storageContainerLabel(container))}</option>`).join("");
         return `<form class="manny-sector-storage-form manny-form">
             <label>${escaped(tr("externalStorage", "Stockage du secteur"))}<select name="objectId">${options}</select></label>
-            <label>${escaped(tr("transferDirection", "Sens du transfert"))}<select name="direction"><option value="from_storage">${escaped(tr("withdrawContent", "Retirer du contenu"))}</option><option value="to_storage">${escaped(tr("depositContent", "Déposer du contenu"))}</option></select></label>
+            <label>${escaped(tr("transferDirection", "Sens du transfert"))}<select name="direction"><option value="from_storage">${escaped(tr("withdrawContent", "Retirer du contenu"))}</option><option value="to_storage" ${targets[0]?.type === "probe_storage" ? "disabled" : ""}>${escaped(tr("depositContent", "Déposer du contenu"))}</option></select></label>
             <label>${escaped(tr("onboardContainer", "Container à bord"))}<select name="containerId">${containers}</select></label>
             <label>${escaped(tr("contentKind", "Contenu"))}<select name="kind"><option value="resources">${escaped(tr("resources", "Ressources"))}</option><option value="items">${escaped(tr("items", "Objets"))}</option></select></label>
             <button type="button" class="sector-storage-load" ${targets.length ? "" : "disabled"}>${escaped(tr("loadStorageContent", "Afficher le contenu disponible"))}</button>
@@ -2670,7 +2726,7 @@
     }
 
     function renderExternalDeuteriumRefuelForm() {
-        const targets = sectorStorageTargets();
+        const targets = sectorStorageTargets().filter((target) => target.type !== "probe_storage");
         const options = targets.map((target) => `<option value="${escaped(target.id)}">${escaped(target.name || target.id)}</option>`).join("");
         const capacity = externalDeuteriumTankCapacityEce();
         const disabled = !targets.length || capacity <= 0;
@@ -2741,7 +2797,19 @@
         const path = direction === "from_storage"
             ? "/sector-objects/" + encodeURIComponent(objectId) + "/inventory" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : "")
             : "/storage-containers/" + encodeURIComponent(containerId);
-        const data = await window.VNG.apiJson(explicitCurrentProbeApiPath(path));
+        let data;
+        try { data = await window.VNG.apiJson(explicitCurrentProbeApiPath(path)); }
+        catch (error) {
+            if (form.dataset.storageSignature === signature && form.isConnected) {
+                form.querySelector(".sector-storage-content")?.replaceChildren();
+                form.dataset.storageCursor = "";
+                if (["target_reactivated", "inspection_required", "not_found"].includes(error.errorCode)) {
+                    form.elements.objectId.querySelector('option:checked')?.remove();
+                    form.querySelector('button[type="submit"]').disabled = true;
+                }
+            }
+            throw error;
+        }
         if (form.dataset.storageSignature !== signature || !form.isConnected) return;
         const content = form.querySelector(".sector-storage-content");
         if (!nextPage) content.replaceChildren();
@@ -2751,7 +2819,7 @@
         if (kind === "resources" && !nextPage) {
             content.innerHTML = resources.filter((resource) => resource.type !== "deuterium").map((resource) => {
                 const available = Number(resource.availableAmount ?? resource.amount) || 0;
-                return `<label>${escaped(inventoryItemTypeLabel(resource.type, resource.type))} (${escaped(window.VNG.numberValue(available))} ECE)<input type="number" min="0" max="${available}" step="0.0001" value="0" data-storage-resource="${escaped(resource.type)}"></label>`;
+                return `<label>${escaped(resourceTypeLabel(resource.type))} (${escaped(window.VNG.numberValue(available))} ECE)<input type="number" min="0" max="${available}" step="0.0001" value="0" data-storage-resource="${escaped(resource.type)}"></label>`;
             }).join("");
         } else if (kind === "items") {
             const selectable = items.filter((item) => !["manny", "atomic_3d_printer", "additional_container"].includes(item.type));
@@ -3728,7 +3796,8 @@
                 + "<button type=\"submit\">" + escaped(tr("rename", "Rename")) + "</button>"
                 + "</form>"
                 + (busy ? renderMannyTaskPanel(manny) : (canReceiveOrders ? renderMannyActionForms(panelId, manny) : (remoteIdleViaScut ? renderRemoteMannyActionForms(panelId, manny) : "")))
-                + (!busy && manny.task?.lastTask === "transferring_sector_storage" && manny.task.transferId ? renderSectorStorageReport(manny.task.transferId) : "");
+                + (!busy && manny.task?.lastTask === "transferring_sector_storage" && manny.task.transferId ? renderSectorStorageReport(manny.task.transferId) : "")
+                + (!busy ? renderProbeInspectionReport(manny.task) : "");
 
         return "<article class=\"manny-card " + rackStatusClass + "\" data-manny-id=\"" + escaped(manny.id) + "\" data-manny-hash=\"" + escaped(manny[MANNY_HASH_FIELD] || "") + "\">"
             + "<button class=\"manny-accordion-trigger\" type=\"button\" aria-expanded=\"" + (expanded ? "true" : "false") + "\" aria-controls=\"" + escaped(panelId) + "\" title=\"" + escaped(buttonTitle) + "\" aria-label=\"" + escaped(buttonTitle) + "\">"
@@ -4649,7 +4718,8 @@
             });
         }
         if (form.classList.contains("manny-sector-storage-form")) {
-            const payload = {objectId: formData.get("objectId"), direction: formData.get("direction"), containerId: formData.get("containerId"), kind: formData.get("kind")};
+            updateProbeStorageDirection(form);
+            const payload = {objectId: formData.get("objectId"), direction: form.elements.direction.value, containerId: formData.get("containerId"), kind: formData.get("kind")};
             if (payload.kind === "resources") {
                 payload.resources = {};
                 form.querySelectorAll("[data-storage-resource]").forEach((input) => { if (Number(input.value) > 0) payload.resources[input.dataset.storageResource] = Number(input.value); });
@@ -4997,6 +5067,16 @@
                     await loadManniesPage();
                 }
             } catch (error) {
+                if (event.target.classList.contains("manny-sector-storage-form")) {
+                    if (["target_reactivated", "inspection_required", "not_found", "inventory_changed", "insufficient_target_resources", "insufficient_resources"].includes(error?.errorCode)) {
+                        event.target.querySelector(".sector-storage-content")?.replaceChildren();
+                        delete event.target.dataset.storageCursor;
+                    }
+                    if (["target_reactivated", "inspection_required", "not_found"].includes(error?.errorCode)) {
+                        event.target.elements.objectId.querySelector('option:checked')?.remove();
+                        event.target.querySelector('button[type="submit"]').disabled = true;
+                    }
+                }
                 const containerId = String(form.get("containerId") || "");
                 if (error && error.errorCode === "storage_container_reserved" && containerId) {
                     setCraftingReservationStatus(mannyActionErrorMessage(event.target, error), containerId);
@@ -5009,6 +5089,7 @@
         mannyList.addEventListener("change", (event) => {
             const storageForm = event.target.closest(".manny-sector-storage-form");
             if (storageForm && event.target.tagName === "SELECT") {
+                updateProbeStorageDirection(storageForm);
                 delete storageForm.dataset.storageSignature;
                 delete storageForm.dataset.storageCursor;
                 storageForm.querySelector(".sector-storage-content").replaceChildren();
@@ -5095,7 +5176,9 @@
                     const tankSummary = Number.isFinite(tankPoints)
                         ? `<p>${escaped(window.VNG.formatText(tr("externalDeuteriumDelivered", "Réservoir crédité de {points} points."), {points: window.VNG.numberValue(tankPoints)}))}</p>`
                         : "";
-                    reportButton.parentElement.querySelector(".sector-storage-report-result").innerHTML = `<p>${escaped(({queued: tr("storageQueued", "Transfert en cours"), succeeded: tr("storageSucceeded", "Transfert terminé"), failed: tr("storageFailed", "Transfert interrompu"), canceled: tr("storageCanceled", "Transfert annulé")})[transfer.status] || transfer.status)}</p>${tankSummary}<table><tbody>${rows}</tbody></table>`;
+                    const reason = transfer.status === "failed" && transfer.error?.code
+                        ? `<p>${escaped(storageFailureReason(transfer.error.code, transfer.error.message))}</p>` : "";
+                    reportButton.parentElement.querySelector(".sector-storage-report-result").innerHTML = `<p>${escaped(({queued: tr("storageQueued", "Transfert en cours"), succeeded: tr("storageSucceeded", "Transfert terminé"), failed: tr("storageFailed", "Transfert interrompu"), canceled: tr("storageCanceled", "Transfert annulé")})[transfer.status] || transfer.status)}</p>${reason}${tankSummary}<table><tbody>${rows}</tbody></table>`;
                 } catch (error) { setStatus(error.message || tr("storageUnavailable", "Le stockage est indisponible.")); }
                 finally { reportButton.disabled = false; }
                 return;

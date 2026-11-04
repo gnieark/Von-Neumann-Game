@@ -42,6 +42,7 @@
             "solar_system": tr("solarSystemObject", "Solar system"),
             "manny": tr("mannyObject", "Manny"),
             "probe": tr("tabProbe", "Probe"),
+            "probe_storage": tr("sectorStorageProbe", "Inspected probe container"),
             "waypoint_bookmark": tr("waypointBookmark", "Waypoint bookmark"),
             "drifting_item": tr("driftingItemObject", "Drifting item"),
             "detached_container": tr("detachedContainerObject", "Detached container"),

@@ -79,7 +79,7 @@ final class ProbeInspectionService
             $names = $manny->taskPayload['inspectionActor'];
             $this->alerts->createProbeInspectionAlert($target->id, $target->currentSector, 'probe-' . $observer->id,
                 $names['probeName'], 'La Manny « ' . $names['mannyName'] . ' », de la sonde « ' . $names['probeName']
-                . ' », vient d’inspecter votre sonde. Il serait judicieux d’effectuer une action pour réveiller les systèmes de sécurité de votre sonde.', $now->format('c'));
+                . ' », vient d’inspecter votre sonde. Nous vous conseillons d’effectuer une action pour réveiller les systèmes de sécurité de votre sonde.', $now->format('c'));
             $this->deliveries->deliverOnce($key, $observer->id, $now->format('c'), function () use ($observer, $target, $objectId, $message, $now): void {
                 $this->alerts->createProbeInspectionAlert($observer->id, $observer->currentSector, $objectId,
                     $this->publicTarget($target)['name'], $message, $now->format('c'));

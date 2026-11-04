@@ -79,6 +79,7 @@
     }
 
     function storageKindLabel(target) {
+        if (target.type === "probe_storage") return tr("sectorStorageProbe", "Inspected probe container");
         if (target.type === "detached_container" && target.mode === "hidden_on_dormant_construct") {
             return tr("hiddenOnDormantConstruct", "hidden on dormant construct");
         }
@@ -113,7 +114,8 @@
             select.disabled = true;
             return;
         }
-        select.innerHTML = state.targets.map((target) => (
+        select.innerHTML = (state.selectedId ? "" : '<option value="" selected>' + escaped(tr("sectorStorageSelect", "Storage to inspect")) + "</option>")
+            + state.targets.map((target) => (
             '<option value="' + escaped(target.id) + '"' + (target.id === state.selectedId ? " selected" : "") + ">"
             + escaped(storageLabel(target))
             + "</option>"
@@ -158,7 +160,8 @@
     }
 
     function retrievalUnavailable(kind, available) {
-        return idleMannies().length === 0
+        return (state.targets.find((target) => target.id === state.selectedId)?.type === "probe_storage" && kind === "deuterium")
+            || idleMannies().length === 0
             || (kind !== "deuterium" && state.onboardContainers.length === 0)
             || !(available > 0);
     }
@@ -173,7 +176,7 @@
             const available = Math.max(0, Number(resource.availableAmount ?? (amount - reserved)) || 0);
             return '<div class="sector-storage-line">'
                 + retrieveButton("resources", resource.type || "", available, retrievalUnavailable(resource.type, available))
-                + '<div class="sector-storage-line-name"><strong>' + escaped(resourceLabel(resource.type)) + '</strong><small>' + escaped(resource.type || "") + "</small></div>"
+                + '<div class="sector-storage-line-name"><strong>' + escaped(resourceLabel(resource.type)) + "</strong></div>"
                 + '<dl><div><dt>' + escaped(tr("storedAmount", "Amount")) + '</dt><dd>' + escaped(window.VNG.numberValue(amount)) + ' ECE</dd></div>'
                 + '<div><dt>' + escaped(tr("sectorStorageAvailable", "Available")) + '</dt><dd>' + escaped(window.VNG.numberValue(available)) + ' ECE</dd></div>'
                 + (reserved > 0 ? '<div><dt>' + escaped(tr("sectorStorageReserved", "Reserved")) + '</dt><dd>' + escaped(window.VNG.numberValue(reserved)) + ' ECE</dd></div>' : "")
@@ -239,6 +242,35 @@
         slot.querySelector("select, input")?.focus();
     }
 
+    function accessRefusal(error) {
+        return ({
+            target_reactivated: tr("sectorStorageTargetReactivated", "Cette sonde s’est réveillée : son inventaire n’est plus accessible."),
+            inspection_required: tr("sectorStorageInspectionRequired", "Inspectez de nouveau cette sonde avant de consulter ses containers."),
+            protected_cargo: tr("sectorStorageProtectedCargo", "Ce contenu est protégé et ne peut pas être prélevé."),
+            not_found: tr("sectorStorageSourceUnavailable", "Ce stockage n’est plus accessible."),
+            inventory_changed: tr("sectorStorageInventoryChanged", "Le contenu a changé. Actualisez l’inventaire avant de réessayer."),
+            insufficient_target_resources: tr("sectorStorageInventoryChanged", "Le contenu a changé. Actualisez l’inventaire avant de réessayer."),
+            insufficient_resources: tr("sectorStorageInventoryChanged", "Le contenu a changé. Actualisez l’inventaire avant de réessayer."),
+        })[error && error.errorCode] || (error && error.message) || tr("requestDenied", "Requête refusée");
+    }
+
+    function revokeSelectedStorage(error) {
+        const revoked = state.selectedId;
+        ++state.requestSequence;
+        state.targets = state.targets.filter((target) => target.id !== revoked);
+        state.selectedId = "";
+        state.resources = [];
+        state.items = [];
+        state.nextCursor = "";
+        renderTargetOptions();
+        renderInventory();
+        setStatus(accessRefusal(error));
+    }
+
+    function accessRevoked(error) {
+        return ["target_reactivated", "inspection_required", "not_found"].includes(error && error.errorCode);
+    }
+
     async function submitRetrievalForm(form) {
         const formData = new FormData(form);
         const mannyId = String(formData.get("mannyId") || "");
@@ -286,7 +318,11 @@
             setStatus(message);
         } catch (error) {
             if (submit) submit.disabled = false;
-            setStatus((error && error.message) || tr("requestDenied", "Request denied"));
+            if (accessRevoked(error)) revokeSelectedStorage(error);
+            else {
+                if (["inventory_changed", "insufficient_target_resources", "insufficient_resources"].includes(error && error.errorCode)) await loadInventory(true);
+                setStatus(accessRefusal(error));
+            }
         }
     }
 
@@ -299,6 +335,7 @@
         }
         const target = state.targets.find((entry) => entry.id === state.selectedId);
         container.innerHTML = '<div class="sector-storage-selected"><strong>' + escaped(target ? (target.name || target.id) : state.selectedId) + '</strong><span>' + escaped(target ? storageKindLabel(target) : "") + "</span></div>"
+            + (target?.type === "probe_storage" ? '<p>' + escaped(tr("sectorStorageProtectedHint", "Installed equipment, Mannys, container shells and deuterium are excluded from retrieval.")) + '</p>' : "")
             + '<section><h3>' + escaped(tr("resources", "Resources")) + "</h3>" + resourceRows() + "</section>"
             + '<section><h3>' + escaped(tr("items", "Items")) + "</h3>" + itemRows()
             + (state.nextCursor ? '<button id="sector-storage-next" type="button">' + escaped(tr("nextPage", "Next page")) + "</button>" : "")
@@ -335,7 +372,8 @@
                 await loadInventory(true, false);
                 return;
             }
-            setStatus((error && error.message) || tr("storageUnavailable", "Storage is unavailable."));
+            if (accessRevoked(error)) revokeSelectedStorage(error);
+            else setStatus(accessRefusal(error));
         }
     }
 

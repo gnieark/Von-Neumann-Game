@@ -75,3 +75,13 @@ dans `tests/Support/ProbeInspectionTests.php`, `ProbeInspectionHttpTests.php`
 et `ProbeInspectionConcurrencyTests.php`. Ils incluent la panne après insertion
 d'alerte, la disparition après insertion de preuve, le rejeu après suppression,
 les deux workers concurrents, le changement de noms et le refus SCUT réel.
+
+## Affichage WebUI (V7)
+
+Le formulaire Manny d’inspection propose maintenant les sondes étrangères
+présentes dans le secteur local sous `probe-{id}`. Les projections
+`probe_storage` restent des entrées de stockage et n’apparaissent pas parmi
+les cibles d’inspection, de minage ou de combat. Après l’inspection, la fiche
+de la Manny affiche seulement le statut actif/inactif et l’accès possible à
+l’inventaire, ou le motif d’échec. Les textes de la vue passent par le
+traducteur français/anglais ; aucune date d’activité n’est affichée.

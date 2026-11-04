@@ -146,3 +146,14 @@ reste `queued` si SQL empêche encore ce règlement. La réponse d'acceptation 2
 ne prédit pas ce résultat différé. Aucun nouveau débit/crédit n'est autorisé
 pour cette livraison abandonnée. La Manny survivante revient automatiquement
 et attend une place si nécessaire. Voir [la récupération durable](scheduler-sql-retries.md).
+
+## Affichage WebUI (V7)
+
+La page « Stockages du secteur » réutilise sa sélection, la pagination et les
+formulaires Manny/destination pour les containers des sondes inspectées. Elle
+envoie l’ID composite exact fourni par l’API. L’interface indique les contenus
+protégés exclus et ne propose ni dépôt dans ce container ni ravitaillement
+du réservoir depuis celui-ci. Un refus après réveil, nouvelle activité ou
+disparition retire immédiatement le stock et la sélection affichés, avec sa
+raison traduite. Le GET de suivi déjà présent dans la fiche Manny montre le
+motif d’un transfert échoué ; la réponse 202 conserve son sens d’acceptation.
