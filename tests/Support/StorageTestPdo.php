@@ -34,6 +34,7 @@ final class StorageTestPdo extends PDO
         $connection->setAttribute(PDO::ATTR_STATEMENT_CLASS,[StorageCountingStatement::class,[$this->metrics]]);
     }
     public readonly StorageSqlMetrics $metrics;
+    public ?\Closure $beforeCommit = null;
     private function sql(string $sql): string
     {
         if ($this->tables === []) { return $sql; }
@@ -44,7 +45,7 @@ final class StorageTestPdo extends PDO
     public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
     { $this->metrics->queries++; return $fetchMode === null ? $this->connection->query($this->sql($query)) : $this->connection->query($this->sql($query), $fetchMode, ...$fetchModeArgs); }
     public function beginTransaction(): bool { return $this->connection->beginTransaction(); }
-    public function commit(): bool { return $this->connection->commit(); }
+    public function commit(): bool { if ($this->beforeCommit !== null) { ($this->beforeCommit)($this); } return $this->connection->commit(); }
     public function rollBack(): bool { return $this->connection->rollBack(); }
     public function inTransaction(): bool { return $this->connection->inTransaction(); }
     public function lastInsertId(?string $name = null): string|false { return $this->connection->lastInsertId($name); }

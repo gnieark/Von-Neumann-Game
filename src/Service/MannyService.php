@@ -2014,7 +2014,7 @@ final class MannyService implements MannyTaskRuntime
         });
     }
 
-    public function refreshScheduledMannyTask(ScheduledEvent $event, bool &$retrySafe = false): ?Manny
+    public function refreshScheduledMannyTask(ScheduledEvent $event, bool &$retrySafe = false, bool $storageCleanup = false): ?Manny
     {
         if ($event->entityType !== 'manny') {
             throw new \RuntimeException('Invalid entity type for Manny task event: ' . $event->entityType);
@@ -2040,15 +2040,48 @@ final class MannyService implements MannyTaskRuntime
         $events = $this->scheduledEvents ?? throw new \LogicException('Task execution requires scheduler fencing.');
         // These handlers only write SQL. Admission owns their claim, output, task
         // and acknowledgement in one transaction; a conflict rolls all of them back.
-        $retrySafe = in_array($manny->currentTask, [Manny::TASK_CRAFTING, Manny::TASK_ASSISTING_ATOMIC_PRINTER], true);
-        return $this->probes->withProbeGuards($events->probeIdsFor($event), function () use ($manny, $probe, $event, $events, &$retrySafe): Manny {
-            return $this->withTaskLock($manny, $probe, function (Manny $current, NeumannProbe $currentProbe) use ($event, $events, &$retrySafe): Manny {
+        $retrySafe = in_array($manny->currentTask, [Manny::TASK_CRAFTING, Manny::TASK_ASSISTING_ATOMIC_PRINTER], true)
+            || \VonNeumannGame\Database\SchedulerStorageTasks::supports($manny->currentTask, $manny->taskPayload);
+        return $this->probes->withProbeGuards($events->probeIdsFor($event), function () use ($manny, $probe, $event, $events, &$retrySafe, $storageCleanup): Manny {
+            return $this->withTaskLock($manny, $probe, function (Manny $current, NeumannProbe $currentProbe) use ($event, $events, &$retrySafe, $storageCleanup): Manny {
                 $events->lockOwned($event);
                 if ($current->taskScheduledEventId !== $event->id || $current->currentTask === null) { return $current; }
-                $retrySafe = in_array($current->currentTask, [Manny::TASK_CRAFTING, Manny::TASK_ASSISTING_ATOMIC_PRINTER], true);
+                $retrySafe = in_array($current->currentTask, [Manny::TASK_CRAFTING, Manny::TASK_ASSISTING_ATOMIC_PRINTER], true)
+                    || \VonNeumannGame\Database\SchedulerStorageTasks::supports($current->currentTask, $current->taskPayload);
+                if ($storageCleanup) { return $this->recoverStorageTask($current, $currentProbe); }
                 return $this->taskRefresher->refreshAllowingOutOfRange($current, $currentProbe);
             });
         });
+    }
+
+    /** Only cleanup/return after a permanent failure or an uncertain execution. Never call the delivery handler. */
+    private function recoverStorageTask(Manny $manny, NeumannProbe $probe): Manny
+    {
+        if (!\VonNeumannGame\Database\SchedulerStorageTasks::supports($manny->currentTask, $manny->taskPayload)) {
+            throw new \LogicException('Storage recovery cannot execute an unrelated task.');
+        }
+        if (in_array($manny->currentTask, [Manny::TASK_RETURNING, Manny::TASK_WAITING_FOR_SPACE], true)) {
+            return $this->taskRefresher->refreshAllowingOutOfRange($manny, $probe);
+        }
+        $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+        if ($manny->currentTask === MannyStorageTransferService::TASK) {
+            ($this->sectorStorageTransfers ?? throw new \LogicException('Transfer recovery service required.'))->abandon($manny->taskPayload['transferId'], $now->format('c'));
+            return $this->mannies->findById($manny->id) ?? $manny;
+        }
+        $payload = ['lastTask' => $manny->currentTask, 'result' => 'failed', 'failureReason' => 'technical_failure',
+            'objectId' => $manny->taskPayload['objectId'], 'target' => $manny->taskPayload['target']];
+        if (!$manny->isInSameSectorAs($probe) || in_array($probe->status, [ProbeStatus::Dead, ProbeStatus::TrappedByBlackHole], true)) {
+            $this->clearTask($manny, $payload);
+            $this->mannies->setForgotten($manny, true);
+        } else {
+            $seconds = $this->recallReturnDurationSeconds($manny, $now);
+            $manny->currentTask = Manny::TASK_RETURNING;
+            $manny->taskStartedAt = $now->format('c');
+            $manny->taskEndsAt = $now->modify('+' . $seconds . ' seconds')->format('c');
+            $manny->taskPayload = $payload;
+        }
+        $this->mannies->save($manny);
+        return $this->mannies->findById($manny->id) ?? $manny;
     }
 
     private function canRefreshMannyTaskFromProbe(NeumannProbe $probe, Manny $manny): bool

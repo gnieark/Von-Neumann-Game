@@ -269,14 +269,26 @@ final class MannyStorageTransferService
     /** Delivery commits once; returning the actor to storage is handled separately by the Manny handler. */
     public function complete(string $id,string $causalTime,?string $reason=null):array
     {
-        return $this->transaction->run(function()use($id,$causalTime,$reason):array{
+        return $this->settle($id, $causalTime, $reason, false);
+    }
+
+    public function abandon(string $id, string $now): array
+    {
+        return $this->settle($id, $now, 'technical_failure', true);
+    }
+
+    private function settle(string $id, string $causalTime, ?string $reason, bool $abandon): array
+    {
+        return $this->transaction->run(function()use($id,$causalTime,$reason,$abandon):array{
             $initial=$this->transfers->findByPublicId($id);
             if(!$initial||$initial['actor_kind']!=='manny'){throw new \RuntimeException('Manny transfer missing.');}
             $this->locks->lock('probe',(int)$initial['probe_id']);
             if($initial['manny_id']!==null){$this->locks->lock('manny',(int)$initial['manny_id']);}
             $row=$this->locks->lock('transfer',(int)$initial['id']);
             if($row['status']!=='queued'){return $this->present($row);}
-            if ($row['source_probe_id'] !== null) { return $this->completeProbeTransfer($row, $causalTime, $reason); }
+            $abandon = $abandon || $this->transfers->recoveryRequired($row);
+            if ($row['source_probe_id'] !== null) { return $this->completeProbeTransfer($row, $causalTime, $reason, $abandon); }
+            if ($abandon) { return $this->completeAbandonedTransfer($row, $causalTime, $reason); }
             if ($row['container_id'] !== null) { $this->locks->lock('container', (int) $row['container_id']); }
             $this->locks->lock($row['external_storage_kind'],$row['external_storage_kind']==='depot'?(int)$row['external_storage_id']:$row['external_storage_id']);
             $plan=json_decode($row['manifest_json'],true,512,JSON_THROW_ON_ERROR);$elapsed=strtotime($causalTime)-strtotime($row['started_at']);
@@ -341,11 +353,11 @@ final class MannyStorageTransferService
     }
 
     /** Called under the carrier, actor and transfer locks, in the scheduler/command unit. */
-    private function completeProbeTransfer(array $row, string $now, ?string $reason): array
+    private function completeProbeTransfer(array $row, string $now, ?string $reason, bool $abandon = false): array
     {
         $plan = json_decode($row['manifest_json'], true, 512, JSON_THROW_ON_ERROR);
         $elapsed = strtotime($now) - strtotime($row['started_at']);
-        if ($elapsed < $plan['durationSeconds'] && $reason === null) { return $this->present($row); }
+        if (!$abandon && $elapsed < $plan['durationSeconds'] && $reason === null) { return $this->present($row); }
         $this->looting()->lockContainers($row);
         $probe = $this->probes->findById((int) $row['probe_id']);
         $manny = $row['manny_id'] === null ? null : $this->mannies->findById((int) $row['manny_id']);
@@ -356,6 +368,8 @@ final class MannyStorageTransferService
         $eligible = false;
         if ($row['invalidated_at'] !== null) {
             $reason = $row['invalidation_reason'];
+        } elseif ($abandon) {
+            $reason = 'technical_failure';
         } else {
             try {
                 if ($probe === null || $manny === null) { throw new MannyActionException(409, 'actor_unavailable', 'La Manny ou sa sonde n’est plus disponible.'); }
@@ -401,28 +415,61 @@ final class MannyStorageTransferService
         }
         $result = ['outcome' => $reason ?? 'delivered', 'delivered' => $delivered, 'lost' => $lost, 'released' => $released];
         $status = $reason === null ? 'succeeded' : 'failed';
-        $error = $reason === null ? null : ['code' => $reason, 'message' => $reason === 'target_reactivated'
-            ? 'La sonde cible s’est réveillée. Ses inventaires ne sont plus disponibles.' : 'Le prélèvement a échoué : ses conditions ne sont plus réunies.'];
+        $error = $reason === null ? null : ['code' => $reason, 'message' => match ($reason) {
+            'target_reactivated' => 'La sonde cible s’est réveillée. Ses inventaires ne sont plus disponibles.',
+            'technical_failure' => 'Le prélèvement a été abandonné après une erreur technique. La Manny survivante revient automatiquement.',
+            default => 'Le prélèvement a échoué : ses conditions ne sont plus réunies.',
+        }];
         $this->transfers->finish((int) $row['id'], $status, $result, $now, $error);
         $this->looting()->notify($row, $plan, $result, $now);
-        if ($reason !== null && $manny !== null && $manny->currentTask === self::TASK && ($manny->taskPayload['transferId'] ?? null) === $row['public_id']) {
-            $payload = ['lastTask' => self::TASK, 'transferId' => $row['public_id'], 'result' => $status, 'reason' => $reason];
-            // Do not recreate an actor being destroyed. Its destruction caller owns deletion.
-            if ($destroyed) {
-                $manny->currentTask = null; $manny->taskStartedAt = $manny->taskEndsAt = null;
-            } elseif ($probe === null || !$manny->isInSameSectorAs($probe) || in_array($probe->status, [ProbeStatus::Dead, ProbeStatus::TrappedByBlackHole], true) || in_array($interruption, ['carrier_departure', 'carrier_destroyed'], true)) {
-                $manny->currentTask = null; $manny->taskStartedAt = $manny->taskEndsAt = null;
-                $this->mannies->setForgotten($manny, true);
-            } else {
-                $manny->currentTask = Manny::TASK_RETURNING;
-                $manny->taskStartedAt = $now;
-                $seconds = min(max(0, $elapsed), (int) ($this->config['manny']['actions']['miningTravelSeconds'] ?? 900));
-                $manny->taskEndsAt = (new \DateTimeImmutable($now))->modify('+' . $seconds . ' seconds')->format('c');
-            }
-            $manny->taskPayload = $payload;
-            $this->mannies->save($manny);
-        }
+        if ($reason !== null) { $this->returnAfterFailure($row, $manny, $probe, $now, $elapsed, $reason, $destroyed, $interruption); }
         return $this->present($this->transfers->findByPublicId($row['public_id']));
+    }
+
+    /** Cleanup-only path for the other SQL storage kinds. It never calls debit/credit. */
+    private function completeAbandonedTransfer(array $row, string $now, ?string $interruption): array
+    {
+        if ($row['container_id'] !== null) { $this->locks->lock('container', (int) $row['container_id']); }
+        $kind = $row['external_storage_kind'];
+        $id = $kind === 'depot' ? (int) $row['external_storage_id'] : $row['external_storage_id'];
+        $this->locks->lock($kind, $id);
+        $this->transfers->forgetMissingInventoryResourceClaims((int) $row['id'], $kind, $id);
+        $this->inventories->create($kind, $id)->release((int) $row['id'], 0, $now);
+        if ($row['container_id'] !== null) {
+            $this->transfers->forgetMissingResourceClaims((int) $row['id'], (int) $row['container_id']);
+            $this->inventories->create('container', (int) $row['container_id'])->release((int) $row['id'], 0, $now);
+        }
+        $this->reservations->releaseProbeTank((int) $row['id']);
+        $resources = json_decode($row['resources_json'], true, 512, JSON_THROW_ON_ERROR);
+        $items = json_decode($row['items_json'], true, 512, JSON_THROW_ON_ERROR);
+        $result = ['outcome' => 'technical_failure', 'delivered' => ['resources' => [], 'itemIds' => []],
+            'lost' => ['resources' => [], 'itemIds' => []], 'released' => ['resources' => $resources, 'itemIds' => array_column($items, 'id')]];
+        $this->transfers->finish((int) $row['id'], 'failed', $result, $now,
+            ['code' => 'technical_failure', 'message' => 'Le transfert a été abandonné après une erreur technique. La Manny survivante revient automatiquement.']);
+        $manny = $row['manny_id'] === null ? null : $this->mannies->findById((int) $row['manny_id']);
+        $probe = $this->probes->findById((int) $row['probe_id']);
+        $this->returnAfterFailure($row, $manny, $probe, $now, strtotime($now)-strtotime($row['started_at']), 'technical_failure', $interruption === 'manny_destroyed', $interruption);
+        return $this->present($this->transfers->findByPublicId($row['public_id']));
+    }
+
+    private function returnAfterFailure(array $row, ?Manny $manny, ?NeumannProbe $probe, string $now, int $elapsed,
+        string $reason, bool $destroyed, ?string $interruption): void
+    {
+        if ($manny === null || $manny->currentTask !== self::TASK || ($manny->taskPayload['transferId'] ?? null) !== $row['public_id']) { return; }
+        $payload = ['lastTask' => self::TASK, 'transferId' => $row['public_id'], 'result' => 'failed', 'reason' => $reason];
+        if ($destroyed) {
+            $manny->currentTask = null; $manny->taskStartedAt = $manny->taskEndsAt = null;
+        } elseif ($probe === null || !$manny->isInSameSectorAs($probe) || in_array($probe->status, [ProbeStatus::Dead, ProbeStatus::TrappedByBlackHole], true) || in_array($interruption, ['carrier_departure', 'carrier_destroyed'], true)) {
+            $manny->currentTask = null; $manny->taskStartedAt = $manny->taskEndsAt = null;
+            $this->mannies->setForgotten($manny, true);
+        } else {
+            $manny->currentTask = Manny::TASK_RETURNING;
+            $manny->taskStartedAt = $now;
+            $seconds = min(max(0, $elapsed), (int) ($this->config['manny']['actions']['miningTravelSeconds'] ?? 900));
+            $manny->taskEndsAt = (new \DateTimeImmutable($now))->modify('+' . $seconds . ' seconds')->format('c');
+        }
+        $manny->taskPayload = $payload;
+        $this->mannies->save($manny);
     }
 
     public function interruptProbe(int $probeId,string $now,string $reason='carrier_departure'):void { $this->interrupt('probe',$probeId,$now,$reason); }

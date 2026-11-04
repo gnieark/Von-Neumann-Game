@@ -4845,11 +4845,12 @@ $test->assertEquals(404, $missingDefaultProbe->status, 'PATCH /api/probe/{probeI
 
 $apiVersion = $kernel->handle('GET', '/api/version');
 $test->assertEquals(200, $apiVersion->status, 'GET /api/version is public');
-$test->assertEquals(153, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
+$test->assertEquals(154, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
 $test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiDocument['info']['version'] ?? null, 'main OpenAPI version matches the public API version');
 $test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiOthersDocument['info']['version'] ?? null, 'Others OpenAPI version matches the public API version');
 $test->assertEquals(['active', 'inactive'], $openApiDocument['components']['schemas']['MannyProbeInspectionReport']['properties']['activityStatus']['enum'] ?? null, 'inspection report contract exposes only binary owner activity');
 $test->assertEquals(false, $openApiDocument['components']['schemas']['MannyProbeInspectionReport']['additionalProperties'] ?? null, 'inspection report schema rejects extra private fields');
+$test->assertEquals(['target_unavailable', 'technical_failure'], $openApiDocument['components']['schemas']['MannyProbeInspectionTask']['properties']['failureReason']['enum'] ?? null, 'OpenAPI includes abandoned technical inspection failure');
 $test->assertEquals(['probe'], $openApiDocument['components']['schemas']['MannyProbeInspectionTask']['properties']['target']['properties']['type']['enum'] ?? null, 'OpenAPI defines the probe inspection task target');
 $test->assert(in_array('probe_storage', $openApiDocument['components']['schemas']['SectorObject']['properties']['type']['enum'] ?? [], true), 'OpenAPI declares probe_storage as a local storage projection');
 $test->assertEquals($apiVersion->body['apiVersion'] ?? null, $openApiDocument['paths']['/api/version']['get']['responses']['200']['content']['application/json']['example']['apiVersion'] ?? null, 'OpenAPI version example matches the public API response');
@@ -12696,6 +12697,7 @@ $lootingTestDb = new PDO('sqlite::memory:', options: [PDO::ATTR_ERRMODE => PDO::
 $lootingTestDb->exec('PRAGMA foreign_keys=ON');
 $runProbeLootingPersistenceTests($lootingTestDb, static fn(bool $ok, string $message) => $test->assert($ok, $message));
 require __DIR__ . '/Support/ProbeLootingMaintenanceCliTests.php';
+require __DIR__ . '/Support/StorageRecoveryMigrationCliTests.php';
 require __DIR__ . '/Support/GerminationDepotTests.php';
 require __DIR__ . '/Support/OthersAnomalyAlertMigrationTests.php';
 require __DIR__ . '/Support/SectorStorageHttpTests.php';

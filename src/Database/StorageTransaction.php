@@ -62,7 +62,12 @@ final class StorageTransaction
             $this->pdo->exec('RELEASE SAVEPOINT ' . $name);
             return $result;
         } catch (\Throwable $error) {
-            if ($this->pdo->inTransaction()) {
+            // InnoDB rolls back the entire deadlock victim, including savepoints.
+            // PDO may still report a transaction until the next server response:
+            // attempting ROLLBACK TO would replace native 1213 with error 1305.
+            $deadlock = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
+                && $error instanceof PDOException && (int) ($error->errorInfo[1] ?? 0) === 1213;
+            if (!$deadlock && $this->pdo->inTransaction()) {
                 $this->pdo->exec('ROLLBACK TO SAVEPOINT ' . $name);
                 $this->pdo->exec('RELEASE SAVEPOINT ' . $name);
             }

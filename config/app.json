@@ -8,5 +8,7 @@
   "schedulerMiningRetryDelays": [1, 5, 15, 60, 300],
   "schedulerMiningConflictAlertSeconds": 900,
   "schedulerCraftingRetryDelays": [1, 5, 15, 60, 300],
-  "schedulerCraftingConflictAlertSeconds": 900
+  "schedulerCraftingConflictAlertSeconds": 900,
+  "schedulerStorageRetryDelays": [1, 5, 15, 60, 300],
+  "schedulerStorageConflictAlertSeconds": 900
 }

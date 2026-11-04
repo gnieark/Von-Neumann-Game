@@ -15,6 +15,8 @@ use VonNeumannGame\Service\AsteroidTrajectory\AsteroidTrajectoryPhaseProcessor;
 
 final class SchedulerService
 {
+    private readonly \VonNeumannGame\Repository\MannyTaskRecoveryRepository $storageRecovery;
+
     public const PROBE_MOVEMENT_PHASE = 'probe.movement.phase';
     public const PROBE_BLACK_HOLE_TRAP = 'probe.black_hole.trap';
     public const PROBE_STORAGE_CONTAINER_BREAK = 'probe.storage_container.break';
@@ -37,7 +39,9 @@ final class SchedulerService
         private readonly ?\Closure $miningObserver = null,
         private readonly SchedulerRetryPolicy $craftingRetries = new SchedulerRetryPolicy(),
         private readonly ?\Closure $craftingObserver = null,
-    ) {}
+        private readonly SchedulerRetryPolicy $storageRetries = new SchedulerRetryPolicy(),
+        private readonly ?\Closure $storageObserver = null,
+    ) { $this->storageRecovery = $events->storageRecovery(); }
 
     /**
      * @return array{due:int, processed:int, deferred:int, failed:int}
@@ -56,19 +60,31 @@ final class SchedulerService
             $claimed = null;
             $before = clone $event;
             $context = null;
+            $contextLoaded = false;
             $retrySafe = false;
+            $attempt = null;
             $started = hrtime(true);
             $timings = [];
             try {
                 $context = $this->events->retryableTaskContext($event);
+                $contextLoaded = true;
                 // Before processing, only admission and claim can have run (both SQL-only).
                 $retrySafe = $context !== null;
-                $result = $this->events->withAdmission($event, function () use ($event, &$claimed, &$retrySafe): ?bool {
+                if ($context['storage_task'] ?? false) {
+                    $attempt = $this->storageRecovery->beginAttempt($before, $context);
+                    if ($attempt === null) { $stats['deferred']++; continue; }
+                }
+                $result = $this->events->withAdmission($event, function () use ($event, &$claimed, &$retrySafe, $attempt): ?bool {
                     $claimed = $this->events->claim($event);
                     if ($claimed === null) { return null; }
                     $retrySafe = false;
-                    $done = $this->process($claimed, $retrySafe);
+                    if ($attempt !== null) {
+                        $retrySafe = true;
+                        $this->storageRecovery->lockOwned($attempt);
+                    }
+                    $done = $this->process($claimed, $retrySafe, $attempt['cleanup'] ?? false);
                     if ($done) { $this->events->markDone($claimed); }
+                    if ($attempt !== null) { $this->storageRecovery->finish($attempt); }
                     return $done;
                 }, $timings);
                 if ($result !== null) { $stats[$result ? 'processed' : 'deferred']++; }
@@ -80,9 +96,35 @@ final class SchedulerService
                 // The loss event owns cancellation and reservation release.
                 $stats['deferred']++;
             } catch (ScheduledEventLeaseLostException $error) {
+                if ($attempt !== null) {
+                    // The whole claim rolled back. A recall/replacement owns the task;
+                    // leave its state and the durable recovery token to the next owner.
+                    $stats['deferred']++;
+                    continue;
+                }
                 throw $error;
             } catch (\Throwable $error) {
+                if (!$contextLoaded) { throw $error; }
                 if ($retrySafe && $context !== null) {
+                    if ($context['storage_task']) {
+                        $conflict = SchedulerRetryPolicy::conflict($error, $this->events->databaseDriver(), 'storage_task_transaction');
+                        if ($attempt !== null) {
+                            $report = $this->storageRecovery->report($attempt, $before, $context, $conflict, $this->storageRetries, $error);
+                            if ($report !== null) {
+                                $this->observeTask($context, $report['outcome'], $report['diagnostic'] + $timings, $started);
+                                $stats[$conflict !== null ? 'deferred' : 'failed']++;
+                            }
+                        } elseif ($conflict !== null) {
+                            $diagnostic = $this->events->deferTaskConflict($before, $context, $conflict, $this->storageRetries);
+                            if ($diagnostic !== null) { $this->observeTask($context, 'sql_conflict', $diagnostic + $timings, $started); }
+                            $stats['deferred']++;
+                        } else {
+                            // Intent could not be persisted: no business execution has begun.
+                            // Surface the outage/configuration failure; keep the original pending work.
+                            throw $error;
+                        }
+                        continue;
+                    }
                     $mining = $context['task_type'] === Manny::TASK_MINING;
                     $conflict = SchedulerRetryPolicy::conflict($error, $this->events->databaseDriver(), $mining ? 'mining_transaction' : 'crafting_transaction');
                     if ($conflict !== null) {
@@ -118,8 +160,8 @@ final class SchedulerService
     private function observeTask(array $context, string $outcome, array $data, int $started): void
     {
         $mining = $context['task_type'] === Manny::TASK_MINING;
-        $metric = $mining ? 'scheduler_mining' : 'scheduler_crafting';
-        $observer = $mining ? $this->miningObserver : $this->craftingObserver;
+        $metric = $context['storage_task'] ? 'scheduler_storage' : ($mining ? 'scheduler_mining' : 'scheduler_crafting');
+        $observer = $context['storage_task'] ? $this->storageObserver : ($mining ? $this->miningObserver : $this->craftingObserver);
         $record = ['metric' => $metric, 'outcome' => $outcome, 'task_type' => $context['task_type'],
             'crafting_run_id' => $context['crafting_run_id'],
             'duration_ms' => round((hrtime(true) - $started) / 1e6, 3)] + $data;
@@ -141,14 +183,14 @@ final class SchedulerService
         return $this->events->recoverExpiredLeases($expiredBefore);
     }
 
-    private function process(ScheduledEvent $event, bool &$retrySafe): bool
+    private function process(ScheduledEvent $event, bool &$retrySafe, bool $cleanup = false): bool
     {
         return match ($event->type) {
             'probe.loss' => $this->processProbeLoss($event),
             self::PROBE_MOVEMENT_PHASE => $this->processProbeMovementPhase($event),
             self::PROBE_BLACK_HOLE_TRAP => $this->processProbeBlackHoleTrap($event),
             self::PROBE_STORAGE_CONTAINER_BREAK => $this->processProbeStorageContainerBreak($event),
-            self::MANNY_TASK => $this->processMannyTask($event, $retrySafe),
+            self::MANNY_TASK => $this->processMannyTask($event, $retrySafe, $cleanup),
             self::ASTEROID_TRAJECTORY_PHASE => $this->processAsteroidTrajectoryPhase($event),
             'sector.effect' => $this->processSectorEffect($event),
             'anomaly.broadcast' => $this->processAnomalyBroadcast($event),
@@ -227,7 +269,7 @@ final class SchedulerService
         return true;
     }
 
-    private function processMannyTask(ScheduledEvent $event, bool &$retrySafe): bool
+    private function processMannyTask(ScheduledEvent $event, bool &$retrySafe, bool $cleanup): bool
     {
         if ($this->othersService?->processScheduledMannyMissile($event) === true) {
             return true;
@@ -239,7 +281,7 @@ final class SchedulerService
         $miningResult = $this->mannyService->processScheduledMiningTask($event, $retrySafe);
         if ($miningResult !== null) { return $miningResult; }
 
-        $manny = $this->mannyService->refreshScheduledMannyTask($event, $retrySafe);
+        $manny = $this->mannyService->refreshScheduledMannyTask($event, $retrySafe, $cleanup);
         if ($manny === null || $manny->currentTask === null || $manny->taskScheduledEventId !== $event->id) {
             return true;
         }

@@ -26,6 +26,20 @@ final class SchemaInitializer
         return ['conflict_count' => 'INTEGER NOT NULL DEFAULT 0', 'conflict_started_at' => $text, 'conflict_alerted_at' => $text];
     }
 
+    /** New table only; existing databases apply migrate-scheduler-storage-recovery.php explicitly. */
+    public function schedulerStorageRecoveryStatements(): array
+    {
+        $text = $this->driver === 'mysql' ? 'VARCHAR(255)' : 'TEXT';
+        $sql = "CREATE TABLE IF NOT EXISTS manny_task_recoveries (
+            event_id INTEGER PRIMARY KEY, task_identity $text NOT NULL,
+            transfer_public_id $text NULL, state $text NOT NULL CHECK(state IN ('executing','cleanup')),
+            owner_token $text NULL, expires_at INTEGER NOT NULL,
+            error_class $text NULL, created_at $text NOT NULL, updated_at $text NOT NULL,
+            FOREIGN KEY(event_id) REFERENCES scheduled_events(id) ON DELETE CASCADE
+        )";
+        return [$this->driver === 'mysql' ? $this->withMysqlEngine($sql) : $sql];
+    }
+
     private function statements(): array
     {
         $id = $this->driver === 'mysql' ? 'INT AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
@@ -1010,7 +1024,7 @@ final class SchemaInitializer
             "CREATE INDEX IF NOT EXISTS idx_forum_messages_post_recent ON forum_messages(post_id, created_at, id)",
         ];
 
-        $statements = [...$statements, ...$this->detachedMannyStatements(), $this->othersKnownDepotsStatement(), ...$this->sectorStorageStatements(), ...$this->probeLootingStatements()];
+        $statements = [...$statements, ...$this->detachedMannyStatements(), $this->othersKnownDepotsStatement(), ...$this->sectorStorageStatements(), ...$this->probeLootingStatements(), ...$this->schedulerStorageRecoveryStatements()];
 
         $statements = array_values(array_filter($statements, static fn(string $statement): bool => $statement !== ''));
 

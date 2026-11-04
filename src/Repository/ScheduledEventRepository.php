@@ -127,18 +127,55 @@ final class ScheduledEventRepository
     public function retryableTaskContext(ScheduledEvent $event): ?array
     {
         if ($event->type !== 'manny.task' || $event->entityType !== 'manny') { return null; }
-        $stmt = $this->pdo->prepare("SELECT mt.id AS task_id, m.probe_id, m.uid AS manny, mt.object_id, mt.task_type, mt.crafting_run_id
-            FROM manny_tasks mt JOIN mannies m ON m.id=mt.manny_id
-            WHERE mt.scheduled_event_id=? AND mt.manny_id=? AND mt.task_type IN ('mining','crafting','assisting_atomic_printer')
+        $stmt = $this->pdo->prepare("SELECT mt.id AS task_id, m.probe_id, m.uid AS manny, mt.object_id, mt.task_type, mt.crafting_run_id,
+                m.task_started_at, m.task_ends_at, se.payload_json AS task_payload_json
+            FROM manny_tasks mt JOIN mannies m ON m.id=mt.manny_id JOIN scheduled_events se ON se.id=mt.scheduled_event_id
+            WHERE mt.scheduled_event_id=? AND mt.manny_id=?
+                AND mt.task_type IN ('mining','crafting','assisting_atomic_printer','inspecting_sector_object','transferring_sector_storage','returning','waiting_for_space')
                 AND m.current_task=mt.task_type AND m.task_scheduled_event_id=mt.scheduled_event_id AND m.probe_id IS NOT NULL");
         $stmt->execute([$event->id, $event->entityId]);
-        return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if ($row === false) { return null; }
+        $payload = json_decode($row['task_payload_json'], true, 512, JSON_THROW_ON_ERROR);
+        $row['storage_task'] = \VonNeumannGame\Database\SchedulerStorageTasks::supports($row['task_type'], $payload);
+        if (!$row['storage_task'] && !in_array($row['task_type'], ['mining','crafting','assisting_atomic_printer'], true)) { return null; }
+        $row['transfer_id'] = $payload['transferId'] ?? null;
+        $row['task_identity'] = hash('sha256', json_encode([$row['task_id'], $row['task_type'], $row['object_id'],
+            $row['task_started_at'], $row['task_ends_at'], $payload], JSON_THROW_ON_ERROR));
+        return $row;
+    }
+
+    public function storageRecovery(): MannyTaskRecoveryRepository { return new MannyTaskRecoveryRepository($this->pdo, $this); }
+
+    public function matchesTaskSnapshot(ScheduledEvent $before, array $context): bool
+    {
+        $query = $this->pdo->prepare("SELECT 1 FROM scheduled_events WHERE id=? AND status='pending' AND attempts=?
+            AND conflict_count=? AND run_at=? AND " . $this->retryableTaskCondition());
+        $query->execute([$before->id, $before->attempts, $before->conflictCount, $before->runAt, ...$this->retryableTaskParameters($context)]);
+        return $query->fetchColumn() !== false;
+    }
+
+    /** Used only by the recovery coordinator's own reporting transaction. */
+    public function scheduleStorageCleanup(ScheduledEvent $before, array $context, string $errorClass, int $delay): bool
+    {
+        if (!$this->pdo->inTransaction()) { throw new \LogicException('Cleanup reporting requires its owning transaction.'); }
+        $query = $this->pdo->prepare("UPDATE scheduled_events SET run_at=?,last_error=?,updated_at=?
+            WHERE id=? AND status='pending' AND attempts=? AND conflict_count=? AND run_at=? AND " . $this->retryableTaskCondition());
+        $query->execute([gmdate('c', time()+$delay), $errorClass, gmdate('c'), $before->id, $before->attempts,
+            $before->conflictCount, $before->runAt, ...$this->retryableTaskParameters($context)]);
+        return $query->rowCount() === 1;
     }
 
     /** The claim rolled back with the task. Never reclaim/overwrite a newer worker's event. */
     public function deferTaskConflict(ScheduledEvent $before, array $context, array $conflict, \VonNeumannGame\Database\SchedulerRetryPolicy $policy): ?array
     {
         if ($this->pdo->inTransaction()) { throw new \LogicException('Rollback the task before reporting a conflict.'); }
+        return $this->writeTaskConflict($before, $context, $conflict, $policy);
+    }
+
+    /** The recovery coordinator may atomically report a conflict and clear/retain its execution marker. */
+    public function writeTaskConflict(ScheduledEvent $before, array $context, array $conflict, \VonNeumannGame\Database\SchedulerRetryPolicy $policy): ?array
+    {
         $now = time();
         $count = $before->conflictCount + 1;
         $since = $before->conflictStartedAt ?? gmdate('c', $now);
@@ -180,12 +217,18 @@ final class ScheduledEventRepository
             JOIN probe_operation_gates g ON g.probe_id=m.probe_id AND g.closed=0
             WHERE mt.id=? AND mt.scheduled_event_id=scheduled_events.id AND mt.task_type=? AND m.probe_id=?
                 AND m.id=scheduled_events.entity_id AND m.current_task=mt.task_type AND m.task_scheduled_event_id=scheduled_events.id
-                AND (mt.crafting_run_id=? OR (mt.crafting_run_id IS NULL AND ? IS NULL)))";
+                AND (mt.crafting_run_id=? OR (mt.crafting_run_id IS NULL AND ? IS NULL))
+                AND (mt.object_id=? OR (mt.object_id IS NULL AND ? IS NULL))
+                AND (m.task_started_at=? OR (m.task_started_at IS NULL AND ? IS NULL))
+                AND (m.task_ends_at=? OR (m.task_ends_at IS NULL AND ? IS NULL))
+                AND scheduled_events.payload_json=?)";
     }
 
     private function retryableTaskParameters(array $context): array
     {
-        return [$context['task_id'], $context['task_type'], $context['probe_id'], $context['crafting_run_id'], $context['crafting_run_id']];
+        return [$context['task_id'], $context['task_type'], $context['probe_id'], $context['crafting_run_id'], $context['crafting_run_id'],
+            $context['object_id'], $context['object_id'], $context['task_started_at'], $context['task_started_at'],
+            $context['task_ends_at'], $context['task_ends_at'], $context['task_payload_json']];
     }
 
     public function claim(ScheduledEvent $event): ?ScheduledEvent

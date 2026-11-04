@@ -112,3 +112,14 @@ MariaDB ci-dessus. V3 la branche aux inspections ; les inventaires et transferts
 restent à raccorder dans V4/V5. Voir les bilans du guide privé de développement.
 
 Le raccord des inspections V3 est décrit dans [Inspection des sondes](probe-inspections.md), API v151. Le bilan de migration V1 ci-dessus conserve sa version historique.
+
+## Ajout V6 — récupération scheduler
+
+Le code V6 (API v154) exige aussi la table `manny_task_recoveries`. Après les
+migrations de structure V1, sous maintenance et avec sauvegarde cohérente,
+appliquer `scripts/one-shot-scripts/migrate-scheduler-storage-recovery.php`
+(`--database-config=PATH --dry-run`, puis `--apply`). Le script est additif et
+rejouable ; il ne transforme ni les tâches ni l'activité existante. La procédure
+et le comportement après crash sont décrits dans
+[Reprises SQL du scheduler](scheduler-sql-retries.md). L'initialisation unique
+d'activité reste une étape distincte de la future mise en service V8.

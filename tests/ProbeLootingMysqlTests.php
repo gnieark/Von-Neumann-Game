@@ -7,6 +7,7 @@ require __DIR__ . '/Support/ProbeLootingPersistenceTests.php';
 require __DIR__ . '/Support/ProbeLootingAccessTests.php';
 require __DIR__ . '/Support/ProbeLootingStorageTests.php';
 require __DIR__ . '/Support/ProbeLootingTransferTests.php';
+require __DIR__ . '/Support/StorageRetryTests.php';
 $configPath = null;
 foreach (array_slice($argv, 1) as $argument) {
     if (str_starts_with($argument, '--mysql-config=')) { $configPath = substr($argument, 15); }
@@ -40,6 +41,10 @@ try {
         if (!$ok) { throw new RuntimeException($message); }
         $count++; echo 'PASS ' . $message . "\n";
     });
+    $runStorageRetryTests($db, static function (bool $ok, string $message) use (&$count): void {
+        if (!$ok) { throw new RuntimeException($message); }
+        $count++; echo 'PASS ' . $message . "\n";
+    }, $tables);
     echo "MariaDB: $count assertions passed\n";
 } finally {
     $connection->exec('SET FOREIGN_KEY_CHECKS=0');

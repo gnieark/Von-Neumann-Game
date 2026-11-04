@@ -134,6 +134,20 @@ final class SectorStorageTransferRepository
             ->execute([$transferId, (string) $containerId, $containerId]);
     }
 
+    /** Cleanup cannot restore stock removed with an inventory. Never recreate it. */
+    public function forgetMissingInventoryResourceClaims(int $transferId, string $kind, int|string $id): void
+    {
+        $this->requireTransaction();
+        [$table, $owner] = match ($kind) {
+            'depot' => ['germination_depot_resources', 'depot_id'],
+            'detached' => ['detached_storage_container_resources', 'container_object_id'],
+            default => throw new \InvalidArgumentException('Unsupported Manny source.'),
+        };
+        $this->pdo->prepare("DELETE FROM sector_storage_resource_reservations WHERE transfer_id=? AND inventory_kind=? AND inventory_id=?
+            AND NOT EXISTS (SELECT 1 FROM $table s WHERE s.$owner=? AND s.resource_type=sector_storage_resource_reservations.resource_type)")
+            ->execute([$transferId, $kind, (string) $id, $id]);
+    }
+
     public function probeCapacityIsReserved(array $transfer, float $space): bool
     {
         $query = $this->pdo->prepare("SELECT amount FROM sector_storage_capacity_reservations WHERE transfer_id=?
@@ -165,6 +179,17 @@ final class SectorStorageTransferRepository
     private function requireTransaction(): void
     {
         if (!$this->pdo->inTransaction()) { throw new \LogicException('Transfer invalidation requires an owning transaction.'); }
+    }
+
+    /** A manual interruption cannot deliver work whose worker left a cleanup obligation. */
+    public function recoveryRequired(array $transfer): bool
+    {
+        if ($transfer['manny_id'] === null) { return false; }
+        $query = $this->pdo->prepare("SELECT 1 FROM manny_task_recoveries r
+            JOIN scheduled_events se ON se.id=r.event_id JOIN mannies m ON m.task_scheduled_event_id=se.id
+            WHERE m.id=? AND r.transfer_public_id=? AND (r.state='cleanup' OR se.status<>'running')");
+        $query->execute([$transfer['manny_id'], $transfer['public_id']]);
+        return $query->fetchColumn() !== false;
     }
 
     public function activeMannyPublicIds(string $root, int|string $id): array

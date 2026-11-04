@@ -135,3 +135,14 @@ de `ProbeLootingStorageHttpTests.php`. Le bilan chiffré figure dans le guide
 privé par lots. V6 reste responsable des reprises de conflits SQL, pertes de
 bail et obligations durables de retour après erreur technique permanente ;
 V7 de la WebUI, V8 de la validation et répétition de mise en service.
+
+## Erreurs techniques et reprise (V6, API v154)
+
+Un conflit SQL temporaire reporte l'exécution sans changer l'échéance métier.
+Après une erreur permanente ou une exécution incertaine interrompue, le scheduler
+conserve une obligation de nettoyage. Le suivi GET expose `technical_failure`
+dans `error.code` et `result.outcome` une fois ce nettoyage validé ; le transfert
+reste `queued` si SQL empêche encore ce règlement. La réponse d'acceptation 202
+ne prédit pas ce résultat différé. Aucun nouveau débit/crédit n'est autorisé
+pour cette livraison abandonnée. La Manny survivante revient automatiquement
+et attend une place si nécessaire. Voir [la récupération durable](scheduler-sql-retries.md).

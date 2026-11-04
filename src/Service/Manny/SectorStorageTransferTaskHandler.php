@@ -22,7 +22,7 @@ final class SectorStorageTransferTaskHandler implements TaskHandlerInterface
         if ($manny->taskEndsAt === null || $now < new \DateTimeImmutable($manny->taskEndsAt)) { return $manny; }
         $transfer = ($this->transfers ?? throw new \RuntimeException('Storage transfer service required.'))->complete($manny->taskPayload['transferId'], $now->format('c'));
         if ($transfer['status'] === 'queued') { return $manny; }
-        if (str_starts_with($transfer['objectId'], 'probe-')) {
+        if (str_starts_with($transfer['objectId'], 'probe-') || ($transfer['error']['code'] ?? null) === 'technical_failure') {
             $current = ($this->findManny)($manny->id);
             if ($current === null) { return $manny; }
             if ($current->currentTask !== MannyStorageTransferService::TASK) { return $current; }

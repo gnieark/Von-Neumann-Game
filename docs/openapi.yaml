@@ -2,7 +2,7 @@ openapi: 3.0.3
 # Internal SQL stock lifecycle/forgotten-Manny migration does not alter public stock representations.
 info:
   title: Von Neumann Game API
-  version: '153'
+  version: '154'
   description: >
     Authenticated endpoints are rate-limited per bearer token using a shared
     sliding window. Whenever the rate limiter is consulted and available,
@@ -212,6 +212,8 @@ paths:
         Such a transfer remains queued until execution, then becomes failed with error.code target_reactivated;
         a new inspection cannot revive it. Surviving Mannies return automatically, waiting for room if needed.
         Delivery and the victim alert commit together once, at global settlement; intermediate trips deliver nothing.
+        Temporary SQL conflicts retry without extending the business deadline. A technical failure is
+        reported asynchronously as technical_failure after cleanup; surviving Mannies return automatically.
         Only metals, ice, carbon compounds and transported items may be taken. Tanks, Mannies, container shells,
         installed equipment and improvements are protected. No additional minimum stock or Manny count applies.
         Activity timestamps and internal manifests are never returned.
@@ -387,7 +389,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiVersionResponse'
               example:
-                apiVersion: 153
+                apiVersion: 154
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
   /api/session:
@@ -6564,6 +6566,9 @@ components:
         Global settlement result. For probe sources a failed transfer reports its cause in outcome and error.code,
         including target_reactivated, source_unavailable, destination_unavailable, actor_unavailable,
         cargo_unavailable, protected_cargo, storage_exclusion, recalled, manny_destroyed and carrier_departure.
+        A permanent technical failure (or an uncertain execution recovered after a crash) abandons delivery
+        with technical_failure. Cleanup and automatic return may be deferred while SQL is unavailable;
+        a failed transfer is never retried as a delivery.
         Released cargo includes reservations freed earlier; it is never delivered by that invalidated transfer.
         A surviving actor returns through the existing returning/waiting_for_space lifecycle.
       type: object
@@ -8848,7 +8853,7 @@ components:
           enum: [success, failed]
         failureReason:
           type: string
-          enum: [target_unavailable]
+          enum: [target_unavailable, technical_failure]
         probeReport:
           $ref: '#/components/schemas/MannyProbeInspectionReport'
     MannyProbeInspectionReport:
@@ -9083,7 +9088,8 @@ components:
             Current task payload. Probe inspections use target.type=probe and
             target.id=probe-{id}. On successful completion probeReport has the
             MannyProbeInspectionReport shape; unavailable targets have result=failed
-            and failureReason=target_unavailable. Actor names frozen for delivery
+            and failureReason=target_unavailable. An abandoned technical execution has
+            failureReason=technical_failure, no probeReport, and an automatic return. Actor names frozen for delivery
             are internal and omitted from this payload.
             Completed detached-container inspections expose
             `containerReport.mannies`, an array of AbandonedContainerManny entries.

@@ -6,6 +6,8 @@ Toutes les modifications notables de Von Neumann Game seront documentées ici, a
 
 ### Added
 
+- API **v154**, vampirisme lot V6 : reprises SQL ciblées des inspections de sondes, transferts Manny et de leurs retours/attentes, selon les codes natifs et délais existants. Intention SQL durable avant exécution ; erreur permanente ou reprise incertaine après crash limitée au nettoyage et au retour automatique, sans nouvelle livraison. Échec différé `technical_failure`, protection contre les anciens workers et les rappels concurrents. Les deadlocks InnoDB conservent leur code natif après disparition des savepoints. Migration additive explicite `migrate-scheduler-storage-recovery.php` ; aucune initialisation d'activité ni migration appliquée à la base de jeu. Détails : `docs/scheduler-sql-retries.md`. V7/V8 restent à réaliser avant mise en service.
+
 - API **v153**, vampirisme lot V5 : prélèvements depuis les containers de sondes inactives inspectées par le transfert Manny existant (`from_storage`). Référence d’activité et noms figés, réservations ordinaires, contrôle final à l’exécution et règlement unique avec alerte et preuve atomiques. Le réveil libère au plus 100 transferts par passage sans avancer leurs tâches ; leur échec différé conserve le motif et organise le retour automatique, avec attente de place. Rappel, destruction et disparition de source/destination ne permettent plus une livraison tardive de ce butin. Les engagements libérés ne bloquent plus les containers. Contrat et détails : `docs/probe-storage-transfers.md`. Schéma V1 conservé, aucune migration ni initialisation d’activité supplémentaire. Les lots V6–V8 restent nécessaires avant déploiement.
 
 ## 2026-11-03
