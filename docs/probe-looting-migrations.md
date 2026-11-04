@@ -1,8 +1,8 @@
 # Vampirisme — persistance et migrations V1
 
-Le lot V1 prépare la persistance. L'inspection des sondes est livrée en V3 ;
-les inventaires et prélèvements adverses restent à compléter dans V4–V8 ; cette étape ne permet pas un déploiement de la
-fonctionnalité. Version publique lors de V1 : API v150.
+Les lots V0–V8 sont terminés (API v154). La [procédure finale](probe-looting-release.md)
+donne l'ordre de mise en service, la couverture et le retour arrière.
+Ce document décrit la persistance V1, historiquement introduite avec l'API v150.
 
 Le schéma canonique est déclaré dans `SchemaInitializer` :
 
@@ -81,9 +81,9 @@ postérieures. Une panne avant commit annule trace et dates ensemble. Ne pas
 effacer le marqueur pour forcer une seconde initialisation.
 
 Une restauration exige SQL, secteurs et code cohérents depuis la sauvegarde.
-La procédure complète de déploiement/restauration et sa répétition relèvent de
-V8 ; aucune initialisation ni migration des tables courantes du jeu n'a été
-réalisée lors du développement de V1.
+La procédure complète de déploiement/restauration est livrée et répétée en V8.
+Les essais de développement ont été restaurés ; aucune initialisation durable
+de mise en service n’a été effectuée.
 
 ## Validation
 
@@ -103,13 +103,12 @@ Les scénarios couvrent structure ancienne/neuve, reprise partielle, rejeu,
 conservation des transferts et des trois familles de réservations, connaissance
 remplacée face à un nettoyage périmé, rollback d'invalidation, libération unique,
 preuves d'alertes et initialisation de tous les comptes à un instant commun.
-Les courses de gameplay, reprises scheduler et alertes finales restent à valider
-avec les lots qui les implémentent.
+Les courses de gameplay, reprises scheduler et alertes finales sont validées
+par la campagne V8 décrite dans la procédure finale.
 
 La logique commune V2 est disponible dans `ProbeLootingAccessService` ; les
 contrôles d'accès sont testés dans `tests/SectorTests.php` et dans le lanceur
-MariaDB ci-dessus. V3 la branche aux inspections ; les inventaires et transferts
-restent à raccorder dans V4/V5. Voir les bilans du guide privé de développement.
+MariaDB ci-dessus. V3 la branche aux inspections ; V4/V5 raccordent inventaires et transferts. Voir les bilans du guide privé de développement.
 
 Le raccord des inspections V3 est décrit dans [Inspection des sondes](probe-inspections.md), API v151. Le bilan de migration V1 ci-dessus conserve sa version historique.
 
@@ -122,4 +121,4 @@ appliquer `scripts/one-shot-scripts/migrate-scheduler-storage-recovery.php`
 rejouable ; il ne transforme ni les tâches ni l'activité existante. La procédure
 et le comportement après crash sont décrits dans
 [Reprises SQL du scheduler](scheduler-sql-retries.md). L'initialisation unique
-d'activité reste une étape distincte de la future mise en service V8.
+d'activité reste une étape distincte de la mise en service, après validation V8.

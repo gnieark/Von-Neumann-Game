@@ -13,7 +13,10 @@ final class WorldMaintenanceBackup
     {
         $identity = $this->mysql()
             ? $this->pdo->query('SELECT DATABASE(), @@hostname, @@port')->fetch(PDO::FETCH_NUM)
-            : $this->pdo->query('PRAGMA database_list')->fetchAll(PDO::FETCH_ASSOC);
+            : array_values(array_filter(
+                $this->pdo->query('PRAGMA database_list')->fetchAll(PDO::FETCH_ASSOC),
+                static fn(array $database): bool => $database['name'] === 'main',
+            )); // Connection-local temp/attached databases are not part of this backup.
         return hash('sha256', json_encode([$this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME), $identity, realpath($this->universe)], JSON_THROW_ON_ERROR));
     }
 
