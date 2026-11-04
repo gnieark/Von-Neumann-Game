@@ -5,6 +5,8 @@ require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/Support/StorageTestPdo.php';
 require __DIR__ . '/Support/ProbeLootingPersistenceTests.php';
 require __DIR__ . '/Support/ProbeLootingAccessTests.php';
+require __DIR__ . '/Support/ProbeLootingStorageTests.php';
+require __DIR__ . '/Support/ProbeLootingTransferTests.php';
 $configPath = null;
 foreach (array_slice($argv, 1) as $argument) {
     if (str_starts_with($argument, '--mysql-config=')) { $configPath = substr($argument, 15); }
@@ -27,6 +29,14 @@ try {
         $count++; echo 'PASS ' . $message . "\n";
     });
     $runProbeLootingAccessTests($db, static function (bool $ok, string $message) use (&$count): void {
+        if (!$ok) { throw new RuntimeException($message); }
+        $count++; echo 'PASS ' . $message . "\n";
+    });
+    $runProbeLootingStorageTests($db, static function (bool $ok, string $message) use (&$count): void {
+        if (!$ok) { throw new RuntimeException($message); }
+        $count++; echo 'PASS ' . $message . "\n";
+    });
+    $runProbeLootingTransferTests($db, static function (bool $ok, string $message) use (&$count): void {
         if (!$ok) { throw new RuntimeException($message); }
         $count++; echo 'PASS ' . $message . "\n";
     });

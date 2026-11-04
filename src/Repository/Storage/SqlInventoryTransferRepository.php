@@ -104,8 +104,10 @@ final class SqlInventoryTransferRepository implements InventoryTransferPort
     public function debit(int $transferId, int $actionId, array $resources, array $itemIds, string $now): void
     {
         foreach ($resources as $type => $amount) {
-            $query = $this->pdo->prepare("UPDATE {$this->resourcesTable} SET amount=ROUND(amount-CAST(? AS DECIMAL(20,4)),4),reserved_amount=ROUND(reserved_amount-CAST(? AS DECIMAL(20,4)),4) WHERE {$this->resourceOwnerColumn}=? AND resource_type=? AND reserved_amount>=CAST(? AS DECIMAL(20,4)) AND amount>=CAST(? AS DECIMAL(20,4))");
-            $query->execute([$amount, $amount, $this->id, $type, $amount, $amount]);
+            $query = $this->pdo->prepare("UPDATE {$this->resourcesTable} SET amount=ROUND(amount-CAST(? AS DECIMAL(20,4)),4),reserved_amount=ROUND(reserved_amount-CAST(? AS DECIMAL(20,4)),4) WHERE {$this->resourceOwnerColumn}=? AND resource_type=? AND reserved_amount>=CAST(? AS DECIMAL(20,4)) AND amount>=CAST(? AS DECIMAL(20,4))
+                AND EXISTS (SELECT 1 FROM sector_storage_resource_reservations r WHERE r.transfer_id=? AND r.inventory_kind=?
+                    AND r.inventory_id=? AND r.resource_type=? AND r.amount>=CAST(? AS DECIMAL(20,4)))");
+            $query->execute([$amount, $amount, $this->id, $type, $amount, $amount, $transferId, $this->kind, (string) $this->id, $type, $amount]);
             if ($query->rowCount() !== 1) { throw new \RuntimeException('Reserved resource debit invariant violated.'); }
             // Remove full debits before updating partial ones (the remainder may equal the debit).
             $this->pdo->prepare('DELETE FROM sector_storage_resource_reservations WHERE transfer_id=? AND inventory_kind=? AND inventory_id=? AND resource_type=? AND amount=CAST(? AS DECIMAL(20,4))')->execute([$transferId, $this->kind, (string) $this->id, $type, $amount]);

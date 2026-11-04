@@ -83,10 +83,38 @@ final class AppFactory
             new \VonNeumannGame\Database\StorageTransaction($pdo), new \VonNeumannGame\Repository\Storage\StorageLockRepository($pdo),
             new \VonNeumannGame\Repository\Storage\SectorStorageTransferRepository($pdo), new \VonNeumannGame\Repository\Storage\StorageReservationRepository($pdo),
             new \VonNeumannGame\Repository\Storage\InventoryTransferRepositoryFactory($pdo), new \VonNeumannGame\Repository\GerminationDepotRepository($pdo),
-            new \VonNeumannGame\Repository\DetachedStorageContainerRepository($pdo), $containers, $mannies, $probes, $storage,
+            new \VonNeumannGame\Repository\DetachedStorageContainerRepository($pdo), $containers, $mannies, $probes, $storage, probeLootingStorage: $this->probeLootingStorageService($pdo),
         );
         $scut = new ScutNetworkService(new ScutRelayRepository($pdo), new ScutNetworkRepository($pdo), $probes);
         return new MannyService($mannies, $probes, $sectors, $items, $storage, $config, scut: $scut, improvements: $improvements, scheduledEvents: $events, sectorStorageTransfers: $transfers);
+    }
+
+    public function probeLootingTransferService(PDO $pdo): \VonNeumannGame\Service\ProbeLootingTransferService
+    {
+        $probes = new NeumannProbeRepository($pdo);
+        $players = new PlayerRepository($pdo);
+        $access = new \VonNeumannGame\Service\ProbeLootingAccessService($probes, $players,
+            new \VonNeumannGame\Repository\PlayerProbeInspectionRepository($pdo), new StorageContainerRepository($pdo));
+        $deliveries = new \VonNeumannGame\Repository\ProbeLootingAlertDeliveryRepository($pdo);
+        $alerts = new ProbeDamageWarningRepository($pdo);
+        $transaction = new \VonNeumannGame\Database\StorageTransaction($pdo, readCommitted: true);
+        return new \VonNeumannGame\Service\ProbeLootingTransferService($access,
+            new \VonNeumannGame\Service\ProbeInspectionService($access, $deliveries, $alerts, new ProbeMovementRepository($pdo), $transaction),
+            $probes, $players, $transaction, new \VonNeumannGame\Repository\Storage\StorageLockRepository($pdo),
+            new \VonNeumannGame\Repository\Storage\SectorStorageTransferRepository($pdo),
+            new \VonNeumannGame\Repository\Storage\InventoryTransferRepositoryFactory($pdo), $deliveries, $alerts);
+    }
+
+    public function probeLootingStorageService(PDO $pdo): \VonNeumannGame\Service\ProbeLootingStorageService
+    {
+        return new \VonNeumannGame\Service\ProbeLootingStorageService(
+            new \VonNeumannGame\Service\ProbeLootingAccessService(new NeumannProbeRepository($pdo), new PlayerRepository($pdo),
+                new \VonNeumannGame\Repository\PlayerProbeInspectionRepository($pdo), new StorageContainerRepository($pdo)),
+            new \VonNeumannGame\Repository\ProbeLootingStorageRepository($pdo),
+            new \VonNeumannGame\Repository\Storage\StorageLockRepository($pdo),
+            new \VonNeumannGame\Database\StorageTransaction($pdo, readCommitted: true),
+            $this->probeLootingTransferService($pdo),
+        );
     }
 
     public function databaseFactory(?string $configPath = null): DatabaseConnectionFactory
@@ -153,7 +181,7 @@ final class AppFactory
         $storageActors = new \VonNeumannGame\Repository\Storage\StorageActorRepository($pdo);
         $sectorEffects = new \VonNeumannGame\Service\SectorEffectService(new \VonNeumannGame\Repository\Storage\SectorEffectRepository($pdo), $scheduledEvents, $sectorService);
         $anomalyBroadcasts = new \VonNeumannGame\Service\AnomalyBroadcastService(new \VonNeumannGame\Repository\Storage\AnomalyBroadcastRepository($pdo), $storageTransaction, $storageLocks, $scheduledEvents, new OthersAuditRepository($pdo));
-        $mannyStorageTransfers = new \VonNeumannGame\Service\MannyStorageTransferService($storageTransaction, $storageLocks, $transferRepository, $storageReservations, $inventoryTransfers, $depotRepository, $detachedContainers, $storageContainers, $mannies, $probes, $storage, $gameplayConfig);
+        $mannyStorageTransfers = new \VonNeumannGame\Service\MannyStorageTransferService($storageTransaction, $storageLocks, $transferRepository, $storageReservations, $inventoryTransfers, $depotRepository, $detachedContainers, $storageContainers, $mannies, $probes, $storage, $gameplayConfig, probeLootingStorage: $this->probeLootingStorageService($pdo));
         $germinationDepots = new \VonNeumannGame\Service\GerminationDepotService($others, $scheduledEvents, $sectorService, $sectorEffects, $anomalyBroadcasts, $storageTransaction, $storageLocks, $storageActors, $depotRepository, $detachedContainers, mannyStorageTransfers: $mannyStorageTransfers);
         $storageTransfers = new \VonNeumannGame\Service\SectorStorageTransferService($storageTransaction, $storageLocks, $transferRepository, $inventoryTransfers, $depotRepository, $germinationDepots);
         $probeInspections = new \VonNeumannGame\Service\ProbeInspectionService(
@@ -178,7 +206,7 @@ final class AppFactory
             : null;
 
         $othersService = new OthersService($others, $scheduledEvents, $reinstantiation, new \VonNeumannGame\Repository\Others\OthersPersistence($pdo), $gameplayConfig, sectors: $sectorService, probes: $probes, alerts: $damageWarnings, mannies: $mannies, items: $items, scut: $scut, players: $players, germinationDepots: $germinationDepots, storageTransfers: $storageTransfers, mannyStorageTransfers: $mannyStorageTransfers);
-        return new ApiKernel($auth, $players, $probes, $observations, $movementService, $visitedSectors, $mannyService, $items, $storage, $messages, $logbook, $damageWarnings, $forum, $missionService, $reinstantiation, $scut, $gameplayConfig, $improvements, $rateLimiter, $asteroidTrajectoryService, $others, new \VonNeumannGame\Service\OthersCommandService($storageTransaction, new OthersIdempotencyRepository($pdo), new OthersAuditRepository($pdo)), $othersService, new AutonomousUnitObservationService($mannies, $others), sectorStorageTransfers: $mannyStorageTransfers, probeCommands: new \VonNeumannGame\Repository\ProbeCommandRepository($pdo));
+        return new ApiKernel($auth, $players, $probes, $observations, $movementService, $visitedSectors, $mannyService, $items, $storage, $messages, $logbook, $damageWarnings, $forum, $missionService, $reinstantiation, $scut, $gameplayConfig, $improvements, $rateLimiter, $asteroidTrajectoryService, $others, new \VonNeumannGame\Service\OthersCommandService($storageTransaction, new OthersIdempotencyRepository($pdo), new OthersAuditRepository($pdo)), $othersService, new AutonomousUnitObservationService($mannies, $others), sectorStorageTransfers: $mannyStorageTransfers, probeCommands: new \VonNeumannGame\Repository\ProbeCommandRepository($pdo), probeLootingStorage: $this->probeLootingStorageService($pdo));
     }
 
     public function schedulerService(?PDO $pdo = null): SchedulerService
@@ -220,7 +248,7 @@ final class AppFactory
         $storageActors = new \VonNeumannGame\Repository\Storage\StorageActorRepository($pdo);
         $sectorEffects = new \VonNeumannGame\Service\SectorEffectService(new \VonNeumannGame\Repository\Storage\SectorEffectRepository($pdo), $scheduledEvents, $sectorService);
         $anomalyBroadcasts = new \VonNeumannGame\Service\AnomalyBroadcastService(new \VonNeumannGame\Repository\Storage\AnomalyBroadcastRepository($pdo), $storageTransaction, $storageLocks, $scheduledEvents, new OthersAuditRepository($pdo));
-        $mannyStorageTransfers = new \VonNeumannGame\Service\MannyStorageTransferService($storageTransaction, $storageLocks, $transferRepository, $storageReservations, $inventoryTransfers, $depotRepository, $detachedContainers, $storageContainers, $mannies, $probes, $storage, $gameplayConfig);
+        $mannyStorageTransfers = new \VonNeumannGame\Service\MannyStorageTransferService($storageTransaction, $storageLocks, $transferRepository, $storageReservations, $inventoryTransfers, $depotRepository, $detachedContainers, $storageContainers, $mannies, $probes, $storage, $gameplayConfig, probeLootingStorage: $this->probeLootingStorageService($pdo));
         $germinationDepots = new \VonNeumannGame\Service\GerminationDepotService($others, $scheduledEvents, $sectorService, $sectorEffects, $anomalyBroadcasts, $storageTransaction, $storageLocks, $storageActors, $depotRepository, $detachedContainers, mannyStorageTransfers: $mannyStorageTransfers);
         $storageTransfers = new \VonNeumannGame\Service\SectorStorageTransferService($storageTransaction, $storageLocks, $transferRepository, $inventoryTransfers, $depotRepository, $germinationDepots);
         $probeInspections = new \VonNeumannGame\Service\ProbeInspectionService(

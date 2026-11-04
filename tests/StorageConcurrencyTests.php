@@ -267,6 +267,7 @@ try{
     require __DIR__ . '/Support/CraftingBatchConcurrencyTests.php';
     require __DIR__ . '/Support/FailedMannyRecallConcurrencyTests.php';
     require __DIR__ . '/Support/ProbeInspectionConcurrencyTests.php';
+    require __DIR__ . '/Support/ProbeLootingTransferConcurrencyTests.php';
 }finally{
     // Remove only tables bearing this run's unpredictable prefix.
     if($tables!==[]){

@@ -2,7 +2,7 @@ openapi: 3.0.3
 # Internal SQL stock lifecycle/forgotten-Manny migration does not alter public stock representations.
 info:
   title: Von Neumann Game API
-  version: '151'
+  version: '153'
   description: >
     Authenticated endpoints are rate-limited per bearer token using a shared
     sliding window. Whenever the rate limiter is consulted and available,
@@ -95,14 +95,30 @@ paths:
         '404':
           description: Object not found or inaccessible to this actor
         '409':
-          description: Busy actor, inventory_changed or idempotency_key_conflict
+          description: inventory_changed, target_reactivated or inspection_required; source eligibility is checked before returning any page.
         '422':
-          description: Insufficient stock, capacity or incompatible content
+          description: Insufficient stock, capacity, incompatible content, protected_cargo or invalid_direction for a probe source
         '503':
-          description: Temporary storage contention; retry with the same Idempotency-Key
-      description: Available for drifting containers, personally known containers hidden on asteroids, and other storage
-        objects whose access this probe has discovered. Items are individually selectable; the container shell is
-        excluded. Access is revalidated on every page. No absolute coordinates are returned.
+          description: Temporary storage contention (storage_busy); retry this read
+      description: >-
+        Available for drifting containers, known hidden containers and accessible depots,
+        and for probe_storage sources projected by the local probe sector endpoint.
+        A probe source uses probe-{victimProbeId}-container-{sourceContainerUid}; the
+        whole UID suffix is retained, including probe-core hyphens. The path probeId
+        belongs to the observing player. Access requires local presence and inspection
+        knowledge shared by that player with an unchanged owner activity reference.
+        Only metals, ice, carbon_compounds and transported probe_items are returned;
+        container shells, Mannys, installed equipment and improvements are excluded.
+        Cargo crafting metadata is limited to recipe, craftedAt, craftedByMannyId,
+        craftedByMannyName, fabricator, capacityBonus and capacityBonusUnit. Audit JSON,
+        private provenance, activity dates and absolute coordinates are never exposed.
+        Every page revalidates current access. A wake-up returns target_reactivated;
+        a different reference after a new inactivity period returns inspection_required.
+        A never-inspected, unknown, distant or removed source returns 404. No read emits
+        a wake-up alert. Cursors bind the storage instance and storage_version; stock,
+        object or reservation changes require restarting pagination (inventory_changed).
+        Probe-source transfers are implemented separately; reading inventory alone
+        does not authorize any transfer.
   /api/probe/{probeId}/mannies/{mannyId}/transfer-deuterium-from-external-storage:
     post:
       tags: [mannies]
@@ -187,6 +203,18 @@ paths:
     post:
       tags: [mannies, inventories]
       summary: Transfer contents between an onboard container and sector storage
+      description: >-
+        An inspected inactive foreign probe container is also accepted, using
+        objectId probe-{victimProbeId}-container-{sourceContainerUid} and direction from_storage only.
+        The probeId in the URL and containerId designate the receiving probe and its destination.
+        Eligibility is checked at acceptance and immediately before actual settlement, even for a late worker.
+        A wake-up invalidates queued transfers and may release reservations before their scheduled failure.
+        Such a transfer remains queued until execution, then becomes failed with error.code target_reactivated;
+        a new inspection cannot revive it. Surviving Mannies return automatically, waiting for room if needed.
+        Delivery and the victim alert commit together once, at global settlement; intermediate trips deliver nothing.
+        Only metals, ice, carbon compounds and transported items may be taken. Tanks, Mannies, container shells,
+        installed equipment and improvements are protected. No additional minimum stock or Manny count applies.
+        Activity timestamps and internal manifests are never returned.
       parameters:
       - name: probeId
         in: path
@@ -230,7 +258,7 @@ paths:
         '404':
           description: Object not found or inaccessible to this actor
         '409':
-          description: Busy actor, inventory_changed or idempotency_key_conflict
+          description: Busy actor, inventory_changed, target_reactivated, inspection_required or idempotency_key_conflict
         '422':
           description: Insufficient stock, capacity or incompatible content
         '503':
@@ -359,7 +387,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiVersionResponse'
               example:
-                apiVersion: 151
+                apiVersion: 153
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
   /api/session:
@@ -1988,9 +2016,17 @@ paths:
           $ref: '#/paths/~1api~1probe~1visited-sectors/get/responses/401'
   /api/probe/{probeId}/sector:
     get:
+      description: >-
+        The stationary local response may include probe_storage objects for containers
+        of inspected inactive foreign probes. Each has a composite id, public probe/container
+        label, inventoryAccessible=true, targetable=false and inspectable=false. This
+        projection contains no inventory, activity timestamp or coordinates and is absent
+        from generic or remote scans. Knowledge is shared by the observing player but
+        every observing probe must be present locally. A wake-up removes these entries.
+        Moving missiles are returned as detailed missile objects; targetsCurrentProbe
+        identifies those whose declared target is the observing probe.
       tags: [sectors]
       summary: Get observable probe sector and onboard inventory
-      description: Moving missiles in the probe current sector are returned as detailed `missile` objects. `targetsCurrentProbe` identifies missiles whose declared target is the observing probe.
       parameters:
         - $ref: '#/components/parameters/ProbeId'
       responses:
@@ -6524,6 +6560,12 @@ components:
           type: string
           nullable: true
     SectorStorageTransferResult:
+      description: >-
+        Global settlement result. For probe sources a failed transfer reports its cause in outcome and error.code,
+        including target_reactivated, source_unavailable, destination_unavailable, actor_unavailable,
+        cargo_unavailable, protected_cargo, storage_exclusion, recalled, manny_destroyed and carrier_departure.
+        Released cargo includes reservations freed earlier; it is never delivered by that invalidated transfer.
+        A surviving actor returns through the existing returning/waiting_for_space lifecycle.
       type: object
       required:
       - outcome
@@ -6581,6 +6623,11 @@ components:
                 type: string
                 minLength: 1
     SectorStorageTransfer:
+      description: >-
+        Durable transfer state. A probe-source transfer can remain queued with reservations already released
+        after wake-up; its scheduled execution records failed and its public error, without reusing those reservations.
+        Success is permanent and cannot be undone by a later owner action. HTTP idempotency replay returns the
+        original acceptance; use this resource to read the current outcome.
       type: object
       required:
       - id
@@ -6670,6 +6717,12 @@ components:
         error:
           type: object
           nullable: true
+          description: Deferred business failure; no source activity timestamp or private manifest is included.
+          properties:
+            code:
+              type: string
+            message:
+              type: string
     ErrorResponse:
       type: object
       required: [error]
@@ -6680,7 +6733,7 @@ components:
           properties:
             code:
               type: string
-              enum: [bad_request, invalid_probe_model, unauthorized, forbidden, not_found, method_not_allowed, insufficient_scan_data, sensors_unavailable, probe_already_moving, probe_dead, probe_trapped_by_black_hole, probe_reassignment_unavailable, probe_integrity_too_low, insufficient_fuel, same_destination, mission_not_found, mission_not_abandonable, manny_not_found, target_probe_not_found, duplicate_manny_name, manny_busy, manny_out_of_range, manny_not_on_probe, probe_integrity_full, probe_deuterium_full, insufficient_metals, insufficient_ice, insufficient_carbon_compounds, insufficient_deuterium, insufficient_asteroid_motorization_components, distributed_thrust_anchoring_unavailable, asteroid_already_motorized, asteroid_motorization_already_scheduled, asteroid_motor_already_full, asteroid_refueling_already_scheduled, insufficient_crafting_ingredients, invalid_recipe, atomic_printer_busy, no_available_manny, invalid_mining_target, mining_target_capacity_reached, invalid_salvage_target, invalid_storage_container, storage_container_not_detachable, invalid_asteroid_target, asteroid_not_found, asteroid_not_motorized, asteroid_motor_empty, asteroid_trajectory_already_active, asteroid_trajectory_not_found, asteroid_temporarily_occluded, invalid_asteroid_trajectory_mode, invalid_asteroid_impact_target, invalid_asteroid_target_speed, invalid_neighbor_sector, system_impact_black_hole_forbidden, invalid_sector_object_target, invalid_planet_target, missing_atmospheric_drop_kit, detached_container_not_found, detached_container_not_recoverable, deuterium_refuel_station_not_found, scut_relay_not_found, scut_relay_not_in_sector, scut_relay_already_on, scut_relay_requires_star, scut_transit_beacon_already_installed, missing_electronic_card, missing_scut_transit_beacon, resource_unavailable, insufficient_target_resources, insufficient_cargo_capacity, item_not_jettisonable, item_not_movable, invalid_storage_move, storage_container_not_found, nothing_to_jettison, insufficient_inventory_amount, waypoint_bookmark_not_found, bookmark_target_not_found, invalid_bookmark_target, invalid_message_recipient, probe_not_in_same_sector, blueprint_not_found, blueprint_not_known, recipient_probe_not_found, invalid_blueprint_recipient, probes_not_in_same_scut_network, internal_error]
+              enum: [target_reactivated, inspection_required, protected_cargo, invalid_direction, bad_request, invalid_probe_model, unauthorized, forbidden, not_found, method_not_allowed, insufficient_scan_data, sensors_unavailable, probe_already_moving, probe_dead, probe_trapped_by_black_hole, probe_reassignment_unavailable, probe_integrity_too_low, insufficient_fuel, same_destination, mission_not_found, mission_not_abandonable, manny_not_found, target_probe_not_found, duplicate_manny_name, manny_busy, manny_out_of_range, manny_not_on_probe, probe_integrity_full, probe_deuterium_full, insufficient_metals, insufficient_ice, insufficient_carbon_compounds, insufficient_deuterium, insufficient_asteroid_motorization_components, distributed_thrust_anchoring_unavailable, asteroid_already_motorized, asteroid_motorization_already_scheduled, asteroid_motor_already_full, asteroid_refueling_already_scheduled, insufficient_crafting_ingredients, invalid_recipe, atomic_printer_busy, no_available_manny, invalid_mining_target, mining_target_capacity_reached, invalid_salvage_target, invalid_storage_container, storage_container_not_detachable, invalid_asteroid_target, asteroid_not_found, asteroid_not_motorized, asteroid_motor_empty, asteroid_trajectory_already_active, asteroid_trajectory_not_found, asteroid_temporarily_occluded, invalid_asteroid_trajectory_mode, invalid_asteroid_impact_target, invalid_asteroid_target_speed, invalid_neighbor_sector, system_impact_black_hole_forbidden, invalid_sector_object_target, invalid_planet_target, missing_atmospheric_drop_kit, detached_container_not_found, detached_container_not_recoverable, deuterium_refuel_station_not_found, scut_relay_not_found, scut_relay_not_in_sector, scut_relay_already_on, scut_relay_requires_star, scut_transit_beacon_already_installed, missing_electronic_card, missing_scut_transit_beacon, resource_unavailable, insufficient_target_resources, insufficient_cargo_capacity, item_not_jettisonable, item_not_movable, invalid_storage_move, storage_container_not_found, nothing_to_jettison, insufficient_inventory_amount, waypoint_bookmark_not_found, bookmark_target_not_found, invalid_bookmark_target, invalid_message_recipient, probe_not_in_same_sector, blueprint_not_found, blueprint_not_known, recipient_probe_not_found, invalid_blueprint_recipient, probes_not_in_same_scut_network, internal_error]
             message:
               type: string
     ApiVersionResponse:
@@ -9423,13 +9476,13 @@ components:
           description: Whether this observer currently has enough knowledge to select the structure as a target.
         inventoryAccessible:
           type: boolean
-          description: Whether this probe has discovered access to this object's storage. Does not grant access to other probes.
+          description: Whether this probe can currently read this storage. Probe storage knowledge is shared by the observing player, with local presence required for each observing probe; other storage categories retain their existing knowledge scope.
         id:
           type: string
-          description: Opaque object id. Clients must not parse coordinates from it. For scut_relay objects this is the relay integer id serialized as a string; pass it as an integer relayId to turn-on-relay or install-scut-transit-beacon.
+          description: Opaque object id. Clients must not parse coordinates from it. For probe_storage this is probe-{victimProbeId}-container-{sourceContainerUid}, retaining the whole UID including hyphens. It is a read-only storage projection, not a mining, combat or inspection target. For scut_relay objects this is the relay integer id serialized as a string; pass it as an integer relayId to turn-on-relay or install-scut-transit-beacon.
         type:
           type: string
-          enum: [star, planet, asteroid, dust_cloud, black_hole, solar_system, manny, drifting_item, detached_container, deuterium_refuel_station, dormant_construct, scut_relay, missile]
+          enum: [star, planet, asteroid, dust_cloud, black_hole, solar_system, manny, drifting_item, detached_container, deuterium_refuel_station, dormant_construct, scut_relay, missile, probe_storage]
         observedClass:
           type: string
           enum: [suspected_missile, large_ship, ship]

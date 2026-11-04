@@ -208,9 +208,21 @@ final class CombatRepository
     /** @param array<string|int, mixed> $parameters */
     public function deleteProbeMissile(array $parameters): int
     {
-        $statement = $this->pdo->prepare('DELETE FROM probe_items WHERE id=:id');
-        $statement->execute($parameters);
-        return $statement->rowCount();
+        return (new \VonNeumannGame\Database\StorageTransaction($this->pdo))->run(function () use ($parameters): int {
+            $query = $this->pdo->prepare('SELECT storage_container_id FROM probe_items WHERE id=:id');
+            $query->execute($parameters);
+            $containerId = $query->fetchColumn();
+            if ($containerId !== false && $containerId !== null) {
+                (new \VonNeumannGame\Repository\Storage\StorageLockRepository($this->pdo))->lock('container', (int) $containerId);
+            }
+            $statement = $this->pdo->prepare('DELETE FROM probe_items WHERE id=:id');
+            $statement->execute($parameters);
+            $count = $statement->rowCount();
+            if ($count === 1 && $containerId !== false && $containerId !== null) {
+                $this->pdo->prepare('UPDATE storage_containers SET storage_version=storage_version+1 WHERE id=?')->execute([$containerId]);
+            }
+            return $count;
+        });
     }
 
     /** @param array<string|int, mixed> $parameters */

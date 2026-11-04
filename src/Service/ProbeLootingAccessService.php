@@ -139,9 +139,19 @@ final class ProbeLootingAccessService
         return !in_array($probe->status, [ProbeStatus::Dead, ProbeStatus::TrappedByBlackHole], true);
     }
 
+    /** Shared grouped-read policy. No authorization is inferred from an ID alone. */
+    public function hasCurrentInspection(?string $activityAt, string $observedActivityAt): bool
+    {
+        return $activityAt === $observedActivityAt && $this->activityIsInactive($activityAt, ($this->clock)());
+    }
+
     private function isInactive(Player $owner, \DateTimeImmutable $now): bool
     {
-        $value = $owner->lastGameActionAt;
+        return $this->activityIsInactive($owner->lastGameActionAt, $now);
+    }
+
+    private function activityIsInactive(?string $value, \DateTimeImmutable $now): bool
+    {
         if ($value === null) { return false; }
         $date = \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:sP', $value);
         if ($date === false || $date->format('c') !== $value || !str_ends_with($value, '+00:00')) { return false; }

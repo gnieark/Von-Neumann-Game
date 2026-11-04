@@ -2,9 +2,17 @@
 
 Toutes les modifications notables de Von Neumann Game seront documentées ici, avec une attention particulière aux changements qui peuvent impacter les frontends et les intégrations API.
 
+## 2026-11-04
+
+### Added
+
+- API **v153**, vampirisme lot V5 : prélèvements depuis les containers de sondes inactives inspectées par le transfert Manny existant (`from_storage`). Référence d’activité et noms figés, réservations ordinaires, contrôle final à l’exécution et règlement unique avec alerte et preuve atomiques. Le réveil libère au plus 100 transferts par passage sans avancer leurs tâches ; leur échec différé conserve le motif et organise le retour automatique, avec attente de place. Rappel, destruction et disparition de source/destination ne permettent plus une livraison tardive de ce butin. Les engagements libérés ne bloquent plus les containers. Contrat et détails : `docs/probe-storage-transfers.md`. Schéma V1 conservé, aucune migration ni initialisation d’activité supplémentaire. Les lots V6–V8 restent nécessaires avant déploiement.
+
 ## 2026-11-03
 
 ### Added
+
+- API **v152**, vampirisme lot V4 : les containers des sondes adverses inactives inspectées apparaissent comme `probe_storage` dans le secteur local et sont consultables par le GET d'inventaire existant. Identifiants composites, connaissance partagée avec présence locale, droits revérifiés à chaque page, cargaison filtrée et métadonnées publiques explicites. Pagination liée à l'instance et à la version du container ; créations, déplacements, suppressions et pertes de cargaison invalident les curseurs de manière transactionnelle. Projection groupée en trois requêtes pour 1/10/100 containers. Aucun accès par scan distant ni alerte de réveil sur GET ; les transferts restent au lot V5. Aucun changement de schéma ou migration supplémentaire. Détails : `docs/probe-storage-inventory.md`.
 
 - API **v151**, vampirisme lot V3 : `inspect-sector-object` accepte les sondes adverses locales sous l'identifiant `probe-{id}`. Une Manny et la durée commune d'inspection sont conservées. Le résultat indique seulement actif/inactif ; une cible inactive ouvre la connaissance partagée, une cible active ne donne aucun droit. Chaque inspection terminée notifie la victime en nommant la Manny et sa sonde d'origine, avec preuve persistante par événement/destinataire, même après suppression des alertes. Connaissance, alertes, tâche et acquittement partagent la transaction du worker. L'accès distant via SCUT est refusé pour cette cible. Les stocks et transferts adverses restent aux lots suivants ; aucune migration supplémentaire à V1. Détails : `docs/probe-inspections.md`.
 

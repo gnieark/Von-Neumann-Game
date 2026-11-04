@@ -146,41 +146,44 @@ final class StorageContainerRepository
 
     public function setResourceAmount(int $containerId, string $resourceType, float $amount): void
     {
-        $guard = $this->pdo->prepare('SELECT reserved_amount FROM storage_container_resources WHERE container_id=? AND resource_type=?');
-        $guard->execute([$containerId,$resourceType]);
-        if ((float)$guard->fetchColumn() > round($amount,4)) { throw new \VonNeumannGame\Service\MannyActionException(409,'storage_reserved','This resource is reserved for a transfer.'); }
-        $this->pdo->prepare('UPDATE storage_containers SET storage_version=storage_version+1 WHERE id=?')->execute([$containerId]);
+        (new StorageTransaction($this->pdo))->run(function () use ($containerId, $resourceType, $amount): void {
+            (new \VonNeumannGame\Repository\Storage\StorageLockRepository($this->pdo))->lock('container', $containerId);
+            $guard = $this->pdo->prepare('SELECT reserved_amount FROM storage_container_resources WHERE container_id=? AND resource_type=?');
+            $guard->execute([$containerId,$resourceType]);
+            if ((float)$guard->fetchColumn() > round($amount,4)) { throw new \VonNeumannGame\Service\MannyActionException(409,'storage_reserved','This resource is reserved for a transfer.'); }
+            $this->pdo->prepare('UPDATE storage_containers SET storage_version=storage_version+1 WHERE id=?')->execute([$containerId]);
 
-        $amount = round(max(0.0, $amount), 4);
-        if ($amount <= 0.0) {
-            $stmt = $this->pdo->prepare('DELETE FROM storage_container_resources WHERE container_id = :container_id AND resource_type = :resource_type');
-            $stmt->execute(['container_id' => $containerId, 'resource_type' => $resourceType]);
-            return;
-        }
+            $amount = round(max(0.0, $amount), 4);
+            if ($amount <= 0.0) {
+                $stmt = $this->pdo->prepare('DELETE FROM storage_container_resources WHERE container_id = :container_id AND resource_type = :resource_type');
+                $stmt->execute(['container_id' => $containerId, 'resource_type' => $resourceType]);
+                return;
+            }
 
-        $now = gmdate('c');
-        $exists = $this->pdo->prepare(
-            'SELECT COUNT(*) FROM storage_container_resources WHERE container_id = :container_id AND resource_type = :resource_type'
-        );
-        $exists->execute(['container_id' => $containerId, 'resource_type' => $resourceType]);
-        if ((int) $exists->fetchColumn() > 0) {
-            $stmt = $this->pdo->prepare(
-                'UPDATE storage_container_resources
-                 SET amount = :amount, updated_at = :updated_at
-                 WHERE container_id = :container_id AND resource_type = :resource_type'
+            $now = gmdate('c');
+            $exists = $this->pdo->prepare(
+                'SELECT COUNT(*) FROM storage_container_resources WHERE container_id = :container_id AND resource_type = :resource_type'
             );
-        } else {
-            $stmt = $this->pdo->prepare(
-                'INSERT INTO storage_container_resources (container_id, resource_type, amount, updated_at)
-                 VALUES (:container_id, :resource_type, :amount, :updated_at)'
-            );
-        }
-        $stmt->execute([
-            'container_id' => $containerId,
-            'resource_type' => $resourceType,
-            'amount' => $amount,
-            'updated_at' => $now,
-        ]);
+            $exists->execute(['container_id' => $containerId, 'resource_type' => $resourceType]);
+            if ((int) $exists->fetchColumn() > 0) {
+                $stmt = $this->pdo->prepare(
+                    'UPDATE storage_container_resources
+                     SET amount = :amount, updated_at = :updated_at
+                     WHERE container_id = :container_id AND resource_type = :resource_type'
+                );
+            } else {
+                $stmt = $this->pdo->prepare(
+                    'INSERT INTO storage_container_resources (container_id, resource_type, amount, updated_at)
+                     VALUES (:container_id, :resource_type, :amount, :updated_at)'
+                );
+            }
+            $stmt->execute([
+                'container_id' => $containerId,
+                'resource_type' => $resourceType,
+                'amount' => $amount,
+                'updated_at' => $now,
+            ]);
+        });
     }
 
     public function incrementResourceAmount(int $containerId, string $resourceType, float $amount): void
@@ -190,41 +193,45 @@ final class StorageContainerRepository
             return;
         }
 
-        $now = gmdate('c');
-        $stmt = $this->pdo->prepare(
-            'UPDATE storage_container_resources
-             SET amount = ROUND(amount + :amount, 4), updated_at = :updated_at
-             WHERE container_id = :container_id AND resource_type = :resource_type'
-        );
-        $stmt->execute([
-            'container_id' => $containerId,
-            'resource_type' => $resourceType,
-            'amount' => $amount,
-            'updated_at' => $now,
-        ]);
-        if ($stmt->rowCount() > 0) {
-            return;
-        }
-
-        try {
-            $insert = $this->pdo->prepare(
-                'INSERT INTO storage_container_resources (container_id, resource_type, amount, updated_at)
-                 VALUES (:container_id, :resource_type, :amount, :updated_at)'
+        (new StorageTransaction($this->pdo))->run(function () use ($containerId, $resourceType, $amount): void {
+            (new \VonNeumannGame\Repository\Storage\StorageLockRepository($this->pdo))->lock('container', $containerId);
+            $this->pdo->prepare('UPDATE storage_containers SET storage_version=storage_version+1 WHERE id=?')->execute([$containerId]);
+            $now = gmdate('c');
+            $stmt = $this->pdo->prepare(
+                'UPDATE storage_container_resources
+                 SET amount = ROUND(amount + :amount, 4), updated_at = :updated_at
+                 WHERE container_id = :container_id AND resource_type = :resource_type'
             );
-            $insert->execute([
-                'container_id' => $containerId,
-                'resource_type' => $resourceType,
-                'amount' => $amount,
-                'updated_at' => $now,
-            ]);
-        } catch (PDOException $e) {
             $stmt->execute([
                 'container_id' => $containerId,
                 'resource_type' => $resourceType,
                 'amount' => $amount,
                 'updated_at' => $now,
             ]);
-        }
+            if ($stmt->rowCount() > 0) {
+                return;
+            }
+
+            try {
+                $insert = $this->pdo->prepare(
+                    'INSERT INTO storage_container_resources (container_id, resource_type, amount, updated_at)
+                     VALUES (:container_id, :resource_type, :amount, :updated_at)'
+                );
+                $insert->execute([
+                    'container_id' => $containerId,
+                    'resource_type' => $resourceType,
+                    'amount' => $amount,
+                    'updated_at' => $now,
+                ]);
+            } catch (PDOException $e) {
+                $stmt->execute([
+                    'container_id' => $containerId,
+                    'resource_type' => $resourceType,
+                    'amount' => $amount,
+                    'updated_at' => $now,
+                ]);
+            }
+        });
     }
 
     /**
@@ -309,8 +316,8 @@ final class StorageContainerRepository
 
     public function assertNoStorageTransfer(int $containerId): void
     {
-        $query=$this->pdo->prepare("SELECT 1 FROM sector_storage_transfers WHERE container_id=? AND status='queued' LIMIT 1");
-        $query->execute([$containerId]);
+        $query=$this->pdo->prepare("SELECT 1 FROM sector_storage_transfers WHERE (container_id=? OR (external_storage_kind='container' AND external_storage_id=?)) AND status='queued' AND reservations_released_at IS NULL LIMIT 1");
+        $query->execute([$containerId, (string) $containerId]);
         if ($query->fetchColumn() !== false) { throw new \VonNeumannGame\Service\MannyActionException(409,'storage_reserved','This container participates in an active transfer.'); }
     }
 

@@ -13,50 +13,60 @@ final class ProbeItemRepository
 
     public function create(int $probeId, string $type, string $name, float $containerSpace, array $metadata = [], ?int $storageContainerId = null, ?string $uid = null): ProbeItem
     {
-        $now = gmdate('c');
-        $uid ??= $this->uniqueUid();
-        $name = ProbeItem::canonicalNameForType($type) ?? $name;
-        $exists = $this->pdo->prepare('SELECT COUNT(*) FROM probe_items WHERE uid = :uid');
-        $exists->execute(['uid' => $uid]);
-        if ((int) $exists->fetchColumn() > 0) {
-            throw new \RuntimeException('Probe item uid already exists.');
-        }
-        $stmt = $this->pdo->prepare(
-            'INSERT INTO probe_items
-             (uid, probe_id, storage_container_id, type, name, container_space, recipe, crafting_run_id,
-              crafted_by_manny_id, crafted_by_manny_name, crafted_at, fabricator, capacity_bonus,
-              restored_detached_container_source_uid, audit_metadata_json, created_at, updated_at)
-             VALUES (:uid, :probe_id, :storage_container_id, :type, :name, :container_space, :recipe, :crafting_run_id,
-              :crafted_by_manny_id, :crafted_by_manny_name, :crafted_at, :fabricator, :capacity_bonus,
-              :restored_detached_container_source_uid, :audit_metadata_json, :created_at, :updated_at)'
-        );
-        $stmt->execute([
-            'uid' => $uid,
-            'probe_id' => $probeId,
-            'storage_container_id' => $storageContainerId,
-            'type' => $type,
-            'name' => $name,
-            'container_space' => $containerSpace,
-            'created_at' => $now,
-            'updated_at' => $now,
-        ] + ItemMetadataColumns::parameters($metadata));
+        return (new \VonNeumannGame\Database\StorageTransaction($this->pdo))->run(function () use ($probeId, $type, $name, $containerSpace, $metadata, $storageContainerId, $uid): ProbeItem {
+            $this->lockContainers([$storageContainerId]);
+            $now = gmdate('c');
+            $uid ??= $this->uniqueUid();
+            $name = ProbeItem::canonicalNameForType($type) ?? $name;
+            $exists = $this->pdo->prepare('SELECT COUNT(*) FROM probe_items WHERE uid = :uid');
+            $exists->execute(['uid' => $uid]);
+            if ((int) $exists->fetchColumn() > 0) {
+                throw new \RuntimeException('Probe item uid already exists.');
+            }
+            $stmt = $this->pdo->prepare(
+                'INSERT INTO probe_items
+                 (uid, probe_id, storage_container_id, type, name, container_space, recipe, crafting_run_id,
+                  crafted_by_manny_id, crafted_by_manny_name, crafted_at, fabricator, capacity_bonus,
+                  restored_detached_container_source_uid, audit_metadata_json, created_at, updated_at)
+                 VALUES (:uid, :probe_id, :storage_container_id, :type, :name, :container_space, :recipe, :crafting_run_id,
+                  :crafted_by_manny_id, :crafted_by_manny_name, :crafted_at, :fabricator, :capacity_bonus,
+                  :restored_detached_container_source_uid, :audit_metadata_json, :created_at, :updated_at)'
+            );
+            $stmt->execute([
+                'uid' => $uid,
+                'probe_id' => $probeId,
+                'storage_container_id' => $storageContainerId,
+                'type' => $type,
+                'name' => $name,
+                'container_space' => $containerSpace,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ] + ItemMetadataColumns::parameters($metadata));
 
-        return $this->findById((int) $this->pdo->lastInsertId()) ?? throw new \RuntimeException('Probe item creation failed.');
+            $id = (int) $this->pdo->lastInsertId();
+            $this->touchContainers([$storageContainerId]);
+            return $this->findById($id) ?? throw new \RuntimeException('Probe item creation failed.');
+        });
     }
 
     public function saveStorageContainer(ProbeItem $item, ?int $storageContainerId): void
     {
-        $this->assertUnreserved($item);
-        $item->storageContainerId = $storageContainerId;
-        $item->updatedAt = gmdate('c');
-        $stmt = $this->pdo->prepare(
-            'UPDATE probe_items SET storage_container_id = :storage_container_id, updated_at = :updated_at WHERE id = :id'
-        );
-        $stmt->execute([
-            'id' => $item->id,
-            'storage_container_id' => $storageContainerId,
-            'updated_at' => $item->updatedAt,
-        ]);
+        (new \VonNeumannGame\Database\StorageTransaction($this->pdo))->run(function () use ($item, $storageContainerId): void {
+            $previous = $item->storageContainerId;
+            $this->lockContainers([$previous, $storageContainerId]);
+            $this->assertUnreserved($item);
+            $item->storageContainerId = $storageContainerId;
+            $item->updatedAt = gmdate('c');
+            $stmt = $this->pdo->prepare(
+                'UPDATE probe_items SET storage_container_id = :storage_container_id, updated_at = :updated_at WHERE id = :id'
+            );
+            $stmt->execute([
+                'id' => $item->id,
+                'storage_container_id' => $storageContainerId,
+                'updated_at' => $item->updatedAt,
+            ]);
+            $this->touchContainers([$previous, $storageContainerId]);
+        });
     }
 
     /**
@@ -108,9 +118,29 @@ final class ProbeItemRepository
 
     public function delete(ProbeItem $item): void
     {
-        $this->assertUnreserved($item);
-        $stmt = $this->pdo->prepare('DELETE FROM probe_items WHERE id = :id');
-        $stmt->execute(['id' => $item->id]);
+        (new \VonNeumannGame\Database\StorageTransaction($this->pdo))->run(function () use ($item): void {
+            $this->lockContainers([$item->storageContainerId]);
+            $this->assertUnreserved($item);
+            $stmt = $this->pdo->prepare('DELETE FROM probe_items WHERE id = :id');
+            $stmt->execute(['id' => $item->id]);
+            $this->touchContainers([$item->storageContainerId]);
+        });
+    }
+
+    private function lockContainers(array $ids): void
+    {
+        $ids = array_values(array_unique(array_filter($ids, static fn($id): bool => $id !== null)));
+        sort($ids, SORT_NUMERIC);
+        $locks = new \VonNeumannGame\Repository\Storage\StorageLockRepository($this->pdo);
+        foreach ($ids as $id) { $locks->lock('container', $id); }
+    }
+
+    private function touchContainers(array $ids): void
+    {
+        $ids = array_values(array_unique(array_filter($ids, static fn($id): bool => $id !== null)));
+        if ($ids === []) { return; }
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $this->pdo->prepare("UPDATE storage_containers SET storage_version=storage_version+1 WHERE id IN ($marks)")->execute($ids);
     }
 
     private function findById(int $id): ?ProbeItem

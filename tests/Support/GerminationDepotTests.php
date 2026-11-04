@@ -128,7 +128,7 @@ use VonNeumannGame\Service\Storage\TransferLoadPlanner;
         fn($p,$m)=>$storage->placeMannyOnProbe($p,$m),
         static function($m,$payload):void{$m->currentTask=\VonNeumannGame\Domain\Manny::TASK_WAITING_FOR_SPACE;$m->taskPayload=$payload;},
         static function($m,$payload):void{$m->currentTask=null;$m->taskEndsAt=null;$m->taskStartedAt=null;$m->taskPayload=$payload;},
-        fn($m)=>$mannies->save($m));
+        fn($m)=>$mannies->save($m), fn(int $id)=>$mannies->findById($id));
     $handler->refresh($mannyService,$transferManny,$probe,new DateTimeImmutable($created['transfer']['endsAt']));
     $test->assertEquals(0.1,$storage->resourceStock($probe,'metals'),'Manny retrieves contents through its task handler');
     $test->assertEquals(true,$mannies->findByUid($manny->uid)->isOnProbe(),'Manny returns to its existing onboard storage mechanism');

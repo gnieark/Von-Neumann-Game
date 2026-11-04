@@ -88,16 +88,20 @@ final class ProbeInspectionService
         return $report;
     }
 
-    private function visibleIn(NeumannProbe $probe, SectorCoordinates $sector, \DateTimeImmutable $now): bool
+    public function visibleIn(NeumannProbe $probe, SectorCoordinates $sector, \DateTimeImmutable $now): bool
     {
+        return $this->observableSector($probe, $now)?->equals($sector) ?? false;
+    }
+
+    public function observableSector(NeumannProbe $probe, \DateTimeImmutable $now): ?SectorCoordinates
+    {
+        if (in_array($probe->status, [\VonNeumannGame\Domain\ProbeStatus::Dead, \VonNeumannGame\Domain\ProbeStatus::TrappedByBlackHole], true)) { return null; }
         $movement = $this->movements->findActiveByProbeId($probe->id);
-        if ($movement === null) { return $probe->currentSector->equals($sector); }
-        // Same visibility as ProbeMovementService::observableSectorFor/phaseAt,
-        // without advancing movement, writing activity or locking the victim.
-        $visible = $now < new \DateTimeImmutable($movement->accelerationEndsAt) ? $movement->origin
+        if ($movement === null) { return $probe->currentSector; }
+        // Same visibility as movement telemetry, without advancing or locking it.
+        return $now < new \DateTimeImmutable($movement->accelerationEndsAt) ? $movement->origin
             : ($now < new \DateTimeImmutable($movement->cruiseEndsAt) ? null
                 : ($now < new \DateTimeImmutable($movement->decelerationEndsAt) ? $movement->target : $probe->currentSector));
-        return $visible !== null && $visible->equals($sector);
     }
 
     private function publicName(string $name, SectorCoordinates $sector, string $fallback): string

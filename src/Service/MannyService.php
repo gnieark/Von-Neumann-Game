@@ -807,6 +807,7 @@ final class MannyService implements MannyTaskRuntime
                     fn(Manny $manny, array $payload) => $this->cargo->waitForStorageSpace($manny, $payload),
                     fn(Manny $manny, array $payload) => $this->clearTask($manny, $payload),
                     fn(Manny $manny) => $this->mannies->save($manny),
+                    fn(int $id): ?Manny => $this->mannies->findById($id),
                 ),
             ),
             $this,
@@ -1544,7 +1545,8 @@ final class MannyService implements MannyTaskRuntime
     public function recallManny(NeumannProbe $probe, string $uid): Manny
     {
         $candidate = $this->requiredManny($probe, $uid);
-        if (in_array($candidate->currentTask, [Manny::TASK_MINING, Manny::TASK_RETURNING, Manny::TASK_WAITING_FOR_SPACE], true)) {
+        if (in_array($candidate->currentTask, [Manny::TASK_MINING, Manny::TASK_RETURNING, Manny::TASK_WAITING_FOR_SPACE], true)
+            || ($candidate->currentTask === MannyStorageTransferService::TASK && str_starts_with($candidate->taskPayload['objectId'] ?? '', 'probe-'))) {
             return $this->probes->withAdmittedOperation([$probe->id], fn(): Manny => $this->mannies->withMannyLock(
                 $candidate->id, fn(Manny $manny): Manny => $this->recallCurrentTask($this->probes->findById($probe->id), $manny),
             ));

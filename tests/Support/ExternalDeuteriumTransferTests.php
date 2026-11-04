@@ -62,7 +62,7 @@ $fuelHandler = new \VonNeumannGame\Service\Manny\SectorStorageTransferTaskHandle
     fn($p, $m) => $storage->placeMannyOnProbe($p, $m),
     static function ($m, $payload): void { $m->currentTask = \VonNeumannGame\Domain\Manny::TASK_WAITING_FOR_SPACE; $m->taskPayload = $payload; },
     static function ($m, $payload): void { $m->currentTask = null; $m->taskEndsAt = null; $m->taskStartedAt = null; $m->taskPayload = $payload; },
-    fn($m) => $mannies->save($m));
+    fn($m) => $mannies->save($m), fn(int $id) => $mannies->findById($id));
 $fuelHandler->refresh($mannyService, $mannies->findByUid($fuelManny->uid), $probes->findById($probe->id), new DateTimeImmutable($fuelTransfer['endsAt']));
 $test->assertEquals(100.0, $probes->findById($probe->id)->deuteriumStock, 'external fuel converts 0.05 ECE into five tank points on return');
 $test->assertEquals(['amount' => 1.95, 'reserved_amount' => 0.0], $sourceStock(), 'external fuel conserves the raw source quantity');

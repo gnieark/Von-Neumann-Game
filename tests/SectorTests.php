@@ -973,5 +973,14 @@ $lootingAccessDb = new \PDO('sqlite::memory:', options: [\PDO::ATTR_ERRMODE => \
 $lootingAccessDb->exec('PRAGMA foreign_keys=ON');
 $runProbeLootingAccessTests($lootingAccessDb, static fn(bool $ok, string $message) => $test->assert($ok, $message));
 require __DIR__ . '/Support/ProbeInspectionTests.php';
+require_once __DIR__ . '/Support/StorageTestPdo.php';
+require __DIR__ . '/Support/ProbeLootingStorageTests.php';
+$lootingStorageDb = new \StorageTestPdo(new \PDO('sqlite::memory:', options: [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION, \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC]));
+(new \VonNeumannGame\Database\SchemaInitializer('sqlite'))->initialize($lootingStorageDb);
+$runProbeLootingStorageTests($lootingStorageDb, static fn(bool $ok, string $message) => $test->assert($ok, $message));
+require __DIR__ . '/Support/ProbeLootingTransferTests.php';
+$lootingTransferDb = new \PDO('sqlite::memory:', options: [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION, \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC]);
+(new \VonNeumannGame\Database\SchemaInitializer('sqlite'))->initialize($lootingTransferDb);
+$runProbeLootingTransferTests($lootingTransferDb, static fn(bool $ok, string $message) => $test->assert($ok, $message));
 $test->printSummary();
 exit($test->getStatus());

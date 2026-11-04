@@ -62,10 +62,10 @@ final class SectorStorageTransferRepository
         return $id === false ? null : (int) $id;
     }
 
-    public function finish(int $id, string $status, array $result, string $now): void
+    public function finish(int $id, string $status, array $result, string $now, ?array $error = null): void
     {
-        $query = $this->pdo->prepare("UPDATE sector_storage_transfers SET status=?,version=version+1,result_json=?,updated_at=? WHERE id=? AND status='queued'");
-        $query->execute([$status, json_encode($result, JSON_THROW_ON_ERROR), $now, $id]);
+        $query = $this->pdo->prepare("UPDATE sector_storage_transfers SET status=?,version=version+1,result_json=?,error_json=?,updated_at=? WHERE id=? AND status='queued'");
+        $query->execute([$status, json_encode($result, JSON_THROW_ON_ERROR), $error === null ? null : json_encode($error, JSON_THROW_ON_ERROR), $now, $id]);
         if ($query->rowCount() !== 1) { throw new \RuntimeException('Transfer terminal transition invariant violated.'); }
     }
 
@@ -103,6 +103,62 @@ final class SectorStorageTransferRepository
         $query->execute([$now, $now, $id]);
         if ($query->rowCount() !== 1) { return false; }
         $release();
+        return true;
+    }
+
+    /** Only old activity generations; a fresh inspection/transfer must not starve cleanup. */
+    public function staleForSourcePlayer(int $playerId, ?string $activityAt, int $limit = 100): array
+    {
+        $limit = max(1, min(100, $limit));
+        $query = $this->pdo->prepare("SELECT * FROM sector_storage_transfers WHERE source_player_id=? AND status='queued'
+            AND reservations_released_at IS NULL AND (source_activity_at<>? OR ? IS NULL) ORDER BY id LIMIT $limit");
+        $query->execute([$playerId, $activityAt, $activityAt]);
+        return $query->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /** Missing inventories have no stock to restore. Purge claims without recreating them. */
+    public function releaseMissingContainer(int $transferId, int $containerId): void
+    {
+        $this->requireTransaction();
+        foreach (['resource_reservations', 'item_claims', 'capacity_reservations'] as $suffix) {
+            $this->pdo->prepare("DELETE FROM sector_storage_$suffix WHERE transfer_id=? AND inventory_kind='container' AND inventory_id=?")
+                ->execute([$transferId, (string) $containerId]);
+        }
+    }
+
+    public function forgetMissingResourceClaims(int $transferId, int $containerId): void
+    {
+        $this->requireTransaction();
+        $this->pdo->prepare("DELETE FROM sector_storage_resource_reservations WHERE transfer_id=? AND inventory_kind='container' AND inventory_id=?
+            AND NOT EXISTS (SELECT 1 FROM storage_container_resources s WHERE s.container_id=? AND s.resource_type=sector_storage_resource_reservations.resource_type)")
+            ->execute([$transferId, (string) $containerId, $containerId]);
+    }
+
+    public function probeCapacityIsReserved(array $transfer, float $space): bool
+    {
+        $query = $this->pdo->prepare("SELECT amount FROM sector_storage_capacity_reservations WHERE transfer_id=?
+            AND inventory_kind='container' AND inventory_id=? AND amount>=?");
+        $query->execute([$transfer['id'], (string) $transfer['container_id'], $space]);
+        return $query->fetchColumn() !== false;
+    }
+
+    /** Stock checks under the existing container locks, independent of eligibility. */
+    public function probeCargoIsReserved(array $transfer, array $resources, array $items): bool
+    {
+        foreach ($resources as $type => $amount) {
+            $query = $this->pdo->prepare("SELECT r.amount FROM sector_storage_resource_reservations r
+                JOIN storage_container_resources s ON s.container_id=CAST(r.inventory_id AS SIGNED) AND s.resource_type=r.resource_type
+                WHERE r.transfer_id=? AND r.inventory_kind='container' AND r.inventory_id=? AND r.resource_type=?
+                AND r.amount>=? AND s.reserved_amount>=? AND s.amount>=?");
+            $query->execute([$transfer['id'], $transfer['external_storage_id'], $type, $amount, $amount, $amount]);
+            if ($query->fetchColumn() === false) { return false; }
+        }
+        foreach ($items as $item) {
+            $query = $this->pdo->prepare("SELECT id FROM probe_items WHERE uid=? AND probe_id=? AND storage_container_id=?
+                AND reserved_transfer_id=? AND type=? AND type NOT IN ('manny','additional_container')");
+            $query->execute([$item['id'], $transfer['source_probe_id'], $transfer['external_storage_id'], $transfer['id'], $item['type']]);
+            if ($query->fetchColumn() === false) { return false; }
+        }
         return true;
     }
 

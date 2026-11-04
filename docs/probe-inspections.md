@@ -65,7 +65,8 @@ inspections distinctes produisent chacune une alerte, même si leurs textes et
 V3 n'étend pas encore la politique de reprise SQL différée : ce travail relève
 de V6. Le schéma V1 est un prérequis ; aucune migration supplémentaire à V3.
 Aucun reset d'activité ni déploiement n'est effectué par cette livraison.
-Les projections d'inventaire, prélèvements et WebUI restent V4–V7 ; V3 est une
+La projection et le GET d’inventaire sont livrés en V4 (API v152) ; les
+prélèvements et la WebUI complète restent V5–V7. V3 est une
 étape intermédiaire non déployable avant validation globale V8.
 
 Validation : suites API et moteur, ainsi que concurrence SQLite et MariaDB

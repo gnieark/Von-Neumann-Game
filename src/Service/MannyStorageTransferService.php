@@ -41,14 +41,21 @@ final class MannyStorageTransferService
         private readonly ProbeStorageService $storage,
         private readonly array $config = [],
         ?\Closure $clock = null,
+        private readonly ?ProbeLootingStorageService $probeLootingStorage = null,
     )
     {
         $this->planner = new TransferLoadPlanner();
         $this->clock = $clock ?? static fn(): \DateTimeImmutable => new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
     }
 
-    public function start(NeumannProbe $selectedProbe, string $mannyUid, array $payload): array
+    public function start(NeumannProbe $selectedProbe, string $mannyUid, array $payload, bool $cleanSource = true): array
     {
+        if ($cleanSource) { $this->cleanProbeSource($payload['objectId'] ?? null); }
+        $looting = is_string($payload['objectId'] ?? null) && str_starts_with($payload['objectId'], 'probe-');
+        if ($looting) {
+            if (($payload['direction'] ?? null) === 'to_storage') { throw new MannyActionException(422, 'invalid_direction', 'Vous pouvez uniquement prélever ce stockage.'); }
+            $this->looting()->cargo(is_array($payload['resources'] ?? null) ? $payload['resources'] : [], []);
+        }
         $kind = $payload['kind'] ?? null;
         $keys = ['objectId','direction','containerId','kind', $kind === 'resources' ? 'resources' : 'itemIds'];
         if (!in_array($kind,['resources','items'],true) || array_diff(array_keys($payload),$keys) !== [] || array_diff($keys,array_keys($payload)) !== []
@@ -67,7 +74,7 @@ final class MannyStorageTransferService
         }
         try { foreach($resources as $amount){TransferLoadPlanner::units($amount);} }
         catch(\InvalidArgumentException $error){throw new MannyActionException(400,'bad_request',$error->getMessage());}
-        return $this->transaction->run(function()use($selectedProbe,$mannyUid,$payload,$resources,$ids,$kind):array{
+        return $this->transaction->run(function()use($selectedProbe,$mannyUid,$payload,$resources,$ids,$kind,$looting):array{
             $this->locks->lock('probe',$selectedProbe->id);
             $probe=$this->probes->findById($selectedProbe->id) ?? throw new MannyActionException(404,'not_found','Probe not found.');
             if (!in_array($probe->status,[ProbeStatus::Idle,ProbeStatus::Orbiting],true)) { throw new MannyActionException(409,'probe_busy','The probe must be available in its sector.'); }
@@ -78,12 +85,42 @@ final class MannyStorageTransferService
             if(!$manny->isOnProbe()||$manny->currentTask!==null){throw new MannyActionException(409,'manny_busy','An idle embarked Manny is required.');}
             $container=$this->containers->findByUidForProbe($probe->id,$payload['containerId']);
             if(!$container){throw new MannyActionException(404,'not_found','Container not found.');}
-            $this->locks->lock('container',$container->id);
-            $external=$this->external($probe,$payload['objectId']);
+            if ($looting) {
+                $sourceContext = $this->looting()->source($probe, $manny, $payload['objectId']);
+                $this->looting()->lockContainers(['external_storage_id' => $sourceContext['container']->id, 'container_id' => $container->id]);
+                $lockedSourceId = $sourceContext['container']->id;
+                $sourceContext = $this->looting()->source($probe, $manny, $payload['objectId']);
+                if ($sourceContext['container']->id !== $lockedSourceId
+                    || $this->containers->findByUidForProbe($probe->id, $container->uid)?->id !== $container->id) {
+                    throw new MannyActionException(404, 'not_found', 'Le stockage a changé.');
+                }
+                if (array_intersect($ids, ['probe-' . $sourceContext['probe']->id . '-atomic-3d-printer', 'probe-' . $sourceContext['probe']->id . '-deuterium-tank']) !== []) {
+                    throw new MannyActionException(422, 'protected_cargo', 'Vous ne pouvez prélever ni les équipements installés ni la cuve.');
+                }
+                $this->storage->assertContentsAvailableForTransfer($sourceContext['probe'], $sourceContext['container']->uid, $resources, $ids);
+                $external = ['kind' => 'container', 'id' => $sourceContext['container']->id,
+                    'port' => $this->inventories->create('container', $sourceContext['container']->id)];
+            } else {
+                $this->locks->lock('container',$container->id);
+                $external=$this->external($probe,$payload['objectId']);
+            }
             $outgoing=$payload['direction']==='to_storage';
             if($outgoing){$this->storage->assertContentsAvailableForTransfer($probe,$payload['containerId'],$resources,$ids);}
             $source=$outgoing ? $this->inventories->create('container',$container->id) : $external['port'];
-            $items=$source->items($ids);
+            try { $items=$source->items($ids); }
+            catch (OthersActionException $error) {
+                if ($looting && $error->errorCode === 'item_not_transportable') { $this->looting()->cargo([], ['additional_container']); }
+                if ($looting && $error->errorCode === 'insufficient_resources') {
+                    foreach ($ids as $uid) {
+                        if ($this->mannies->findByUidForProbe($sourceContext['probe']->id, $uid) !== null) { $this->looting()->cargo([], ['manny']); }
+                    }
+                }
+                throw $error;
+            }
+            if ($looting) {
+                $this->looting()->cargo($resources, array_column($items, 'type'));
+                $items = $this->looting()->transportedItems($items);
+            }
             $types=[...array_keys($resources),...array_column($items,'type')];
             if ($outgoing && $external['kind']==='detached') {
                 if(array_intersect($types,$this->detachedContainers->excludedResourceTypes((string) $external['id']))!==[]){throw new MannyActionException(422,'storage_exclusion','The destination excludes this content.');}
@@ -96,8 +133,10 @@ final class MannyStorageTransferService
             $seconds=$kind==='resources' ? 2*(int)($this->config['manny']['actions']['miningTravelSeconds']??900) : (int)($this->config['manny']['actions']['salvageSeconds']??300);
             try{$plan=$this->planner->plan($resources,$items,$cargo,$seconds,$kind==='items');$ends=$this->planner->endsAt($plan,$now);}
             catch(\InvalidArgumentException $error){throw new MannyActionException(422,'invalid_transfer',$error->getMessage());}
+            if ($looting) { $plan['probeLooting'] = $this->looting()->names($probe, $manny, $sourceContext['probe'], $items); }
             $publicId='storage_transfer_'.bin2hex(random_bytes(12));
             $transferId=$this->transfers->createManny($publicId,$probe->playerId,$manny->uid,$probe->id,$manny->id,$external['kind'],$external['id'],$payload['objectId'],$container->id,$container->uid,$payload['direction'],$plan,$resources,$items,$now->format('c'),$ends->format('c'));
+            if ($looting) { $this->transfers->recordProbeSource($transferId, $sourceContext['probe']->id, $sourceContext['sourcePlayerId'], $sourceContext['sourceActivityAt']); }
             $source->reserve($transferId,0,$resources,$items,$now->format('c'));
             $destination->reserveCapacity($transferId,$plan['totalUnits']/10000,$now->format('c'));
             $this->storage->releaseMannyFromStorage($manny);
@@ -105,12 +144,14 @@ final class MannyStorageTransferService
             $manny->currentTask=self::TASK;$manny->taskStartedAt=$now->format('c');$manny->taskEndsAt=$ends->format('c');
             $manny->taskPayload=['transferId'=>$publicId,'objectId'=>$payload['objectId'],'direction'=>$payload['direction'],'durationSeconds'=>$plan['durationSeconds']];
             $this->mannies->save($manny);
-            return ['transfer'=>$this->get($probe,$publicId),'manny'=>$this->mannies->findById($manny->id)];
+            return ['transfer'=>$this->present($this->transfers->findByPublicId($publicId)),'manny'=>$this->mannies->findById($manny->id)];
         });
     }
 
-    public function startDeuteriumFromExternalStorage(NeumannProbe $selectedProbe, string $mannyUid, array $payload): array
+    public function startDeuteriumFromExternalStorage(NeumannProbe $selectedProbe, string $mannyUid, array $payload, bool $cleanSource = true): array
     {
+        if ($cleanSource) { $this->cleanProbeSource($payload['objectId'] ?? null); }
+        if (is_string($payload['objectId'] ?? null) && str_starts_with($payload['objectId'], 'probe-')) { $this->looting()->cargo(['deuterium' => 1], []); }
         if (array_diff(array_keys($payload), ['objectId', 'amount']) !== []
             || !is_string($payload['objectId'] ?? null) || $payload['objectId'] === '') {
             throw new MannyActionException(400, 'bad_request', 'objectId and a positive amount in ECE are required.');
@@ -165,7 +206,7 @@ final class MannyStorageTransferService
             $manny->taskPayload = ['transferId' => $publicId, 'objectId' => $payload['objectId'],
                 'direction' => 'from_storage', 'durationSeconds' => 600, 'tankTransfer' => $plan['tankTransfer']];
             $this->mannies->save($manny);
-            return ['transfer' => $this->get($probe, $publicId), 'manny' => $this->mannies->findById($manny->id)];
+            return ['transfer' => $this->present($this->transfers->findByPublicId($publicId)), 'manny' => $this->mannies->findById($manny->id)];
         });
     }
 
@@ -208,6 +249,10 @@ final class MannyStorageTransferService
     {
         $row=$this->transfers->findMannyForProbe($id,$probe->id,$probe->playerId);
         if(!$row){throw new MannyActionException(404,'not_found','Transfer not found.');}
+        if ($row['source_probe_id'] !== null && $row['status'] === 'queued') {
+            $this->looting()->cleanPlayer((int) $row['source_player_id']);
+            $row = $this->transfers->findByPublicId($id);
+        }
         return $this->present($row);
     }
 
@@ -231,6 +276,7 @@ final class MannyStorageTransferService
             if($initial['manny_id']!==null){$this->locks->lock('manny',(int)$initial['manny_id']);}
             $row=$this->locks->lock('transfer',(int)$initial['id']);
             if($row['status']!=='queued'){return $this->present($row);}
+            if ($row['source_probe_id'] !== null) { return $this->completeProbeTransfer($row, $causalTime, $reason); }
             if ($row['container_id'] !== null) { $this->locks->lock('container', (int) $row['container_id']); }
             $this->locks->lock($row['external_storage_kind'],$row['external_storage_kind']==='depot'?(int)$row['external_storage_id']:$row['external_storage_id']);
             $plan=json_decode($row['manifest_json'],true,512,JSON_THROW_ON_ERROR);$elapsed=strtotime($causalTime)-strtotime($row['started_at']);
@@ -284,6 +330,101 @@ final class MannyStorageTransferService
         });
     }
 
+    private function looting(): ProbeLootingTransferService
+    {
+        return ($this->probeLootingStorage ?? throw new \LogicException('Probe storage service required.'))->transfers;
+    }
+
+    public function cleanProbeSource(mixed $objectId): void
+    {
+        if (is_string($objectId) && str_starts_with($objectId, 'probe-')) { $this->looting()->cleanSource($objectId); }
+    }
+
+    /** Called under the carrier, actor and transfer locks, in the scheduler/command unit. */
+    private function completeProbeTransfer(array $row, string $now, ?string $reason): array
+    {
+        $plan = json_decode($row['manifest_json'], true, 512, JSON_THROW_ON_ERROR);
+        $elapsed = strtotime($now) - strtotime($row['started_at']);
+        if ($elapsed < $plan['durationSeconds'] && $reason === null) { return $this->present($row); }
+        $this->looting()->lockContainers($row);
+        $probe = $this->probes->findById((int) $row['probe_id']);
+        $manny = $row['manny_id'] === null ? null : $this->mannies->findById((int) $row['manny_id']);
+        $resources = json_decode($row['resources_json'], true, 512, JSON_THROW_ON_ERROR);
+        $items = json_decode($row['items_json'], true, 512, JSON_THROW_ON_ERROR);
+        $interruption = $reason;
+        $destroyed = $reason === 'manny_destroyed';
+        $eligible = false;
+        if ($row['invalidated_at'] !== null) {
+            $reason = $row['invalidation_reason'];
+        } else {
+            try {
+                if ($probe === null || $manny === null) { throw new MannyActionException(409, 'actor_unavailable', 'La Manny ou sa sonde n’est plus disponible.'); }
+                if ($manny->probeId !== $probe->id || $manny->currentTask !== self::TASK || ($manny->taskPayload['transferId'] ?? null) !== $row['public_id']) {
+                    throw new MannyActionException(409, 'actor_unavailable', 'La tâche de la Manny a changé.');
+                }
+                $destination = $this->containers->findByUidForProbe($probe->id, $row['container_public_id']);
+                if ($destination === null || $destination->id !== (int) $row['container_id']) {
+                    throw new MannyActionException(409, 'destination_unavailable', 'Le container de destination n’est plus disponible.');
+                }
+                $this->storage->assertTransferDestinationStillFits($probe, $destination->uid, [...array_keys($resources), ...array_column($items, 'type')]);
+                if (!$this->transfers->probeCapacityIsReserved($row, $plan['totalUnits'] / 10000)) {
+                    throw new MannyActionException(409, 'destination_unavailable', 'La place réservée n’est plus disponible.');
+                }
+                $this->looting()->cargo($resources, array_column($items, 'type'));
+                if (!$this->transfers->probeCargoIsReserved($row, $resources, $items) || $row['reservations_released_at'] !== null) {
+                    throw new MannyActionException(409, 'cargo_unavailable', 'La cargaison réservée n’est plus disponible.');
+                }
+                // Final eligibility read, after all stock locks/checks. Never lock the owner.
+                $this->looting()->source($probe, $manny, $row['object_public_id'], $row);
+                $eligible = true;
+            } catch (MannyActionException $error) {
+                $reason = $error->errorCode === 'not_found' ? 'source_unavailable' : $error->errorCode;
+            }
+        }
+        $empty = ['resources' => [], 'itemIds' => []];
+        $delivered = $lost = $empty;
+        $source = $this->inventories->create('container', (int) $row['external_storage_id']);
+        if ($reason === null) {
+            $source->debit((int) $row['id'], 0, $resources, array_column($items, 'id'), $now);
+            $this->inventories->create('container', (int) $row['container_id'], probeId: $probe->id)->credit($resources, $items, $now);
+            $delivered = ['resources' => $resources, 'itemIds' => array_column($items, 'id')];
+        } elseif ($reason === 'manny_destroyed' && $eligible) {
+            $cargo = $this->planner->cargoAt($plan, $elapsed, $row['direction']);
+            $lost = ['resources' => array_map(static fn(int $units): float => $units / 10000, $cargo['resources']), 'itemIds' => $cargo['itemIds']];
+            $source->debit((int) $row['id'], 0, $lost['resources'], $lost['itemIds'], $now);
+        }
+        if ($row['reservations_released_at'] === null) { $this->looting()->release($row, $now); }
+        $released = ['resources' => [], 'itemIds' => array_values(array_diff(array_column($items, 'id'), $delivered['itemIds'], $lost['itemIds']))];
+        foreach ($resources as $type => $amount) {
+            $remaining = round($amount - ($delivered['resources'][$type] ?? 0) - ($lost['resources'][$type] ?? 0), 4);
+            if ($remaining > 0) { $released['resources'][$type] = $remaining; }
+        }
+        $result = ['outcome' => $reason ?? 'delivered', 'delivered' => $delivered, 'lost' => $lost, 'released' => $released];
+        $status = $reason === null ? 'succeeded' : 'failed';
+        $error = $reason === null ? null : ['code' => $reason, 'message' => $reason === 'target_reactivated'
+            ? 'La sonde cible s’est réveillée. Ses inventaires ne sont plus disponibles.' : 'Le prélèvement a échoué : ses conditions ne sont plus réunies.'];
+        $this->transfers->finish((int) $row['id'], $status, $result, $now, $error);
+        $this->looting()->notify($row, $plan, $result, $now);
+        if ($reason !== null && $manny !== null && $manny->currentTask === self::TASK && ($manny->taskPayload['transferId'] ?? null) === $row['public_id']) {
+            $payload = ['lastTask' => self::TASK, 'transferId' => $row['public_id'], 'result' => $status, 'reason' => $reason];
+            // Do not recreate an actor being destroyed. Its destruction caller owns deletion.
+            if ($destroyed) {
+                $manny->currentTask = null; $manny->taskStartedAt = $manny->taskEndsAt = null;
+            } elseif ($probe === null || !$manny->isInSameSectorAs($probe) || in_array($probe->status, [ProbeStatus::Dead, ProbeStatus::TrappedByBlackHole], true) || in_array($interruption, ['carrier_departure', 'carrier_destroyed'], true)) {
+                $manny->currentTask = null; $manny->taskStartedAt = $manny->taskEndsAt = null;
+                $this->mannies->setForgotten($manny, true);
+            } else {
+                $manny->currentTask = Manny::TASK_RETURNING;
+                $manny->taskStartedAt = $now;
+                $seconds = min(max(0, $elapsed), (int) ($this->config['manny']['actions']['miningTravelSeconds'] ?? 900));
+                $manny->taskEndsAt = (new \DateTimeImmutable($now))->modify('+' . $seconds . ' seconds')->format('c');
+            }
+            $manny->taskPayload = $payload;
+            $this->mannies->save($manny);
+        }
+        return $this->present($this->transfers->findByPublicId($row['public_id']));
+    }
+
     public function interruptProbe(int $probeId,string $now,string $reason='carrier_departure'):void { $this->interrupt('probe',$probeId,$now,$reason); }
     public function interruptManny(int $mannyId,string $now):void { $this->interrupt('manny',$mannyId,$now,'manny_destroyed'); }
     public function interruptExternal(string $id,string $now):void { $this->interrupt('object',$id,$now,'target_moved'); }
@@ -294,6 +435,9 @@ final class MannyStorageTransferService
 
     public function inventory(NeumannProbe $probe,string $id,int $limit=100,?string $cursor=null):array
     {
+        if (str_starts_with($id, 'probe-')) {
+            return ($this->probeLootingStorage ?? throw new \LogicException('Probe storage service required.'))->inventory($probe, $id, $limit, $cursor);
+        }
         return $this->transaction->run(function()use($probe,$id,$limit,$cursor):array{
             $this->locks->lock('probe',$probe->id);
             $probe=$this->probes->findById($probe->id) ?? throw new MannyActionException(404,'not_found','Probe not found.');

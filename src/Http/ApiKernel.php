@@ -59,7 +59,7 @@ use VonNeumannGame\Sector\SectorGrid;
 final class ApiKernel
 {
     /** Bump when the public API contract changes. */
-    public const API_VERSION = 151;
+    public const API_VERSION = 153;
     private ?ApiRouter $router = null;
     private ?ForumApiController $forumController = null;
     private ?ProbeManniesApiController $probeManniesController = null;
@@ -92,6 +92,7 @@ final class ApiKernel
         private readonly ?AutonomousUnitObservationService $autonomousUnits = null,
         private readonly ?\VonNeumannGame\Service\MannyStorageTransferService $sectorStorageTransfers = null,
         private readonly ?\VonNeumannGame\Repository\ProbeCommandRepository $probeCommands = null,
+        private readonly ?\VonNeumannGame\Service\ProbeLootingStorageService $probeLootingStorage = null,
     ) {}
 
     public function handle(string $method, string $path, array $headers = [], ?string $body = null): ApiResponse
@@ -831,13 +832,14 @@ final class ApiKernel
         if (!$decoded instanceof \stdClass || (isset($decoded->resources) && !$decoded->resources instanceof \stdClass)) { return ApiResponse::error(400,'bad_request','A JSON object is required.'); }
         $payload = $this->decodeJsonBody($ctx->body);
         if (!is_array($payload)) { return ApiResponse::error(400,'bad_request','Invalid JSON.'); }
+        ($this->sectorStorageTransfers ?? throw new \RuntimeException('Storage transfer service required.'))->cleanProbeSource($payload['objectId'] ?? null);
         return ($this->probeCommands ?? throw new \RuntimeException('Probe command repository required.'))->execute(
             $player->id,$this->headerValue($ctx->headers,'Idempotency-Key'),$ctx->method,$ctx->path,hash('sha256',$this->canonicalJsonBody($ctx->body)),
             function () use ($probe,$ctx,$payload,$deuterium): ApiResponse {
                 $service=($this->sectorStorageTransfers ?? throw new \RuntimeException('Storage transfer service required.'));
                 $created = $deuterium
-                    ? $service->startDeuteriumFromExternalStorage($probe, $ctx->stringParam(1), $payload)
-                    : $service->start($probe, $ctx->stringParam(1), $payload);
+                    ? $service->startDeuteriumFromExternalStorage($probe, $ctx->stringParam(1), $payload, cleanSource: false)
+                    : $service->start($probe, $ctx->stringParam(1), $payload, cleanSource: false);
                 return new ApiResponse(202,['transfer'=>$created['transfer'],'manny'=>$this->mannies->publicArray($probe,$created['manny'])]);
             },
         );
@@ -1657,6 +1659,9 @@ final class ApiKernel
         $observation = $this->observations->observe($player, $probe, $observableSector)->toArray();
         $observation['sensorMode'] = $sensorMode;
         $observation['dataFreshness'] = 'live';
+        if ($movement === null && $observableSector->equals($probe->currentSector)) {
+            $observation['objects'] = [...($observation['objects'] ?? []), ...($this->probeLootingStorage ?? throw new \LogicException('Probe storage service required.'))->projection($probe)];
+        }
         $observation = $this->withBlackHoleTrapCountdown($observation, $probe);
         $observation = $this->withObservedProbePresence($observation, $probe, $observableSector);
         $observation = $this->addObservedOthersEntities($observation, $observableSector, includeProjectiles: false);

@@ -2720,7 +2720,8 @@ $storageTransaction = new \VonNeumannGame\Database\StorageTransaction($pdo);
 $storageLocks = new \VonNeumannGame\Repository\Storage\StorageLockRepository($pdo);
 $storageTransferRepository = new \VonNeumannGame\Repository\Storage\SectorStorageTransferRepository($pdo);
 $inventoryTransfers = new \VonNeumannGame\Repository\Storage\InventoryTransferRepositoryFactory($pdo);
-$mannyStorageTransfers = new \VonNeumannGame\Service\MannyStorageTransferService($storageTransaction, $storageLocks, $storageTransferRepository, new \VonNeumannGame\Repository\Storage\StorageReservationRepository($pdo), $inventoryTransfers, $depotRepository, $detachedStorageContainers, $storageContainers, $mannies, $probes, $storage);
+$probeLootingStorage = (new \VonNeumannGame\AppFactory($root))->probeLootingStorageService($pdo);
+$mannyStorageTransfers = new \VonNeumannGame\Service\MannyStorageTransferService($storageTransaction, $storageLocks, $storageTransferRepository, new \VonNeumannGame\Repository\Storage\StorageReservationRepository($pdo), $inventoryTransfers, $depotRepository, $detachedStorageContainers, $storageContainers, $mannies, $probes, $storage, probeLootingStorage: $probeLootingStorage);
 $sectorEffects = new \VonNeumannGame\Service\SectorEffectService(new \VonNeumannGame\Repository\Storage\SectorEffectRepository($pdo), $scheduledEvents, $sectorService);
 $anomalyBroadcasts = new \VonNeumannGame\Service\AnomalyBroadcastService(new \VonNeumannGame\Repository\Storage\AnomalyBroadcastRepository($pdo), $storageTransaction, $storageLocks, $scheduledEvents, new \VonNeumannGame\Repository\OthersAuditRepository($pdo));
 $germinationDepots = new \VonNeumannGame\Service\GerminationDepotService($others, $scheduledEvents, $sectorService, $sectorEffects, $anomalyBroadcasts, $storageTransaction, $storageLocks, new \VonNeumannGame\Repository\Storage\StorageActorRepository($pdo), $depotRepository, $detachedStorageContainers, mannyStorageTransfers: $mannyStorageTransfers);
@@ -2854,7 +2855,7 @@ $kernel = new ApiKernel($auth, $players, $probes, new SectorObservationService(
     mannies: $mannies,
     asteroidTrajectories: $asteroidTrajectories,
     asteroidTrajectoryService: $asteroidTrajectoryService,
-), $movementService, $visitedSectors, $mannyService, $items, $storage, $messages, $logbook, $damageWarnings, $forum, $missionService, $reinstantiation, $scut, improvements: $probeImprovements, asteroidTrajectories: $asteroidTrajectoryService, others: $others, othersService: $othersService, sectorStorageTransfers: $mannyStorageTransfers, probeCommands: new \VonNeumannGame\Repository\ProbeCommandRepository($pdo), othersCommands: new \VonNeumannGame\Service\OthersCommandService(new \VonNeumannGame\Database\StorageTransaction($pdo), new \VonNeumannGame\Repository\OthersIdempotencyRepository($pdo)));
+), $movementService, $visitedSectors, $mannyService, $items, $storage, $messages, $logbook, $damageWarnings, $forum, $missionService, $reinstantiation, $scut, improvements: $probeImprovements, asteroidTrajectories: $asteroidTrajectoryService, others: $others, othersService: $othersService, sectorStorageTransfers: $mannyStorageTransfers, probeCommands: new \VonNeumannGame\Repository\ProbeCommandRepository($pdo), othersCommands: new \VonNeumannGame\Service\OthersCommandService(new \VonNeumannGame\Database\StorageTransaction($pdo), new \VonNeumannGame\Repository\OthersIdempotencyRepository($pdo)), probeLootingStorage: $probeLootingStorage);
 
 $portableReservationSector = new SectorCoordinates(210, 10, 0);
 $saveSectorFixture(new SectorContent($portableReservationSector, [
@@ -4844,12 +4845,13 @@ $test->assertEquals(404, $missingDefaultProbe->status, 'PATCH /api/probe/{probeI
 
 $apiVersion = $kernel->handle('GET', '/api/version');
 $test->assertEquals(200, $apiVersion->status, 'GET /api/version is public');
-$test->assertEquals(151, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
+$test->assertEquals(153, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
 $test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiDocument['info']['version'] ?? null, 'main OpenAPI version matches the public API version');
 $test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiOthersDocument['info']['version'] ?? null, 'Others OpenAPI version matches the public API version');
 $test->assertEquals(['active', 'inactive'], $openApiDocument['components']['schemas']['MannyProbeInspectionReport']['properties']['activityStatus']['enum'] ?? null, 'inspection report contract exposes only binary owner activity');
 $test->assertEquals(false, $openApiDocument['components']['schemas']['MannyProbeInspectionReport']['additionalProperties'] ?? null, 'inspection report schema rejects extra private fields');
 $test->assertEquals(['probe'], $openApiDocument['components']['schemas']['MannyProbeInspectionTask']['properties']['target']['properties']['type']['enum'] ?? null, 'OpenAPI defines the probe inspection task target');
+$test->assert(in_array('probe_storage', $openApiDocument['components']['schemas']['SectorObject']['properties']['type']['enum'] ?? [], true), 'OpenAPI declares probe_storage as a local storage projection');
 $test->assertEquals($apiVersion->body['apiVersion'] ?? null, $openApiDocument['paths']['/api/version']['get']['responses']['200']['content']['application/json']['example']['apiVersion'] ?? null, 'OpenAPI version example matches the public API response');
 $othersForbidden = $kernel->handle('GET', '/api/others', $multiProbeHeaders);
 $test->assertEquals(403, $othersForbidden->status, 'Others branch rejects an authenticated account without the canonical permission');
@@ -4900,7 +4902,7 @@ $multiScanBookmarkService = new WaypointBookmarkService($multiScanItems, $multiS
 $multiScanMannyService = new MannyService($multiScanMannies, $multiScanProbes, $multiScanSectorService, $multiScanItems, $multiScanStorage, bookmarks: $multiScanBookmarkService, missions: $multiScanMissionService, scut: $multiScanScut, alerts: $multiScanWarnings, improvements: $multiScanProbeImprovements, scheduledEvents: $multiScanScheduledEvents, movements: $multiScanMovements);
 $multiScanReinstantiation = new ProbeReinstantiationService(new \VonNeumannGame\Repository\ProbeReinstantiationRepository($multiScanPdo), $multiScanPlayers, $multiScanProbes, $multiScanMannies, $multiScanVisited, $multiScanStorage, $multiScanSectorService, $multiScanWarnings, sectorChanges: new \VonNeumannGame\Service\OthersSectorService(new \VonNeumannGame\Repository\Storage\SectorEffectRepository($multiScanPdo), new \VonNeumannGame\Service\SectorEffectService(new \VonNeumannGame\Repository\Storage\SectorEffectRepository($multiScanPdo), new \VonNeumannGame\Repository\ScheduledEventRepository($multiScanPdo), $multiScanSectorService), $multiScanSectorService), mannyService: $multiScanMannyService);
 $multiScanMovementService = new ProbeMovementService($multiScanProbes, $multiScanMovements, $multiScanVisited, $multiScanScheduledEvents, $multiScanSectorService, mannies: $multiScanMannies, storage: $multiScanStorage, damageWarnings: $multiScanWarnings, missions: $multiScanMissionService, improvements: $multiScanProbeImprovements, reinstantiation: $multiScanReinstantiation, scut: $multiScanScut, worldSeed: 'multi-scan-world');
-$multiScanKernel = new ApiKernel($multiScanAuth, $multiScanPlayers, $multiScanProbes, new SectorObservationService($multiScanSectorService, $multiScanVisited, mannies: $multiScanMannies), $multiScanMovementService, $multiScanVisited, $multiScanMannyService, $multiScanItems, $multiScanStorage, $multiScanMessages, $multiScanLogbook, $multiScanWarnings, $multiScanForum, $multiScanMissionService, $multiScanReinstantiation, $multiScanScut, improvements: $multiScanProbeImprovements);
+$multiScanKernel = new ApiKernel($multiScanAuth, $multiScanPlayers, $multiScanProbes, new SectorObservationService($multiScanSectorService, $multiScanVisited, mannies: $multiScanMannies), $multiScanMovementService, $multiScanVisited, $multiScanMannyService, $multiScanItems, $multiScanStorage, $multiScanMessages, $multiScanLogbook, $multiScanWarnings, $multiScanForum, $multiScanMissionService, $multiScanReinstantiation, $multiScanScut, improvements: $multiScanProbeImprovements, probeLootingStorage: (new \VonNeumannGame\AppFactory($root))->probeLootingStorageService($multiScanPdo));
 $multiScanPlayer = $multiScanAuth->registerPlayerWithPassword('multi-scan-observer', 'secret', 'Multi Scan Observer', 'Multi scan default');
 $multiScanDefaultProbe = $multiScanProbes->findByPlayerId($multiScanPlayer->id);
 if ($multiScanDefaultProbe !== null) {
@@ -6002,8 +6004,7 @@ $rateLimitedKernel = new ApiKernel(
     $reinstantiation,
     $scut,
     improvements: $probeImprovements,
-    rateLimiter: $queuedRateLimiter,
-);
+    rateLimiter: $queuedRateLimiter, probeLootingStorage: $probeLootingStorage);
 $rateLimitedAllowed = $rateLimitedKernel->handle('GET', '/api/me', $headers);
 $test->assertEquals(200, $rateLimitedAllowed->status, 'rate limiter lets an allowed authenticated API request reach its handler');
 $test->assertEquals('60', $rateLimitedAllowed->headers['X-RateLimit-Limit'] ?? null, 'allowed API response exposes the configured rate limit');
@@ -6039,8 +6040,7 @@ $errorRateKernel = new ApiKernel(
     $movementService, $visitedSectors, $mannyService, $items, $storage,
     $messages, $logbook, $damageWarnings, $forum, $missionService, $reinstantiation, $scut,
     improvements: $probeImprovements,
-    rateLimiter: $errorRateLimiter,
-);
+    rateLimiter: $errorRateLimiter, probeLootingStorage: $probeLootingStorage);
 $quotaResponseIndex = 0;
 $assertErrorQuota = static function (ApiResponse $response, int $status) use ($test, &$quotaResponseIndex): void {
     $test->assertEquals($status, $response->status, 'quota headers preserve the handler status');
@@ -12704,5 +12704,6 @@ require __DIR__ . '/Support/OthersDestructionTests.php';
 require __DIR__ . '/Support/OthersPersistenceTests.php';
 require __DIR__ . '/Support/TeleportProbeTests.php';
 require __DIR__ . '/Support/ProbeInspectionHttpTests.php';
+require __DIR__ . '/Support/ProbeLootingStorageHttpTests.php';
 removeDirectory($tmp);
 exit($test->finish());

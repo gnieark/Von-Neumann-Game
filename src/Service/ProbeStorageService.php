@@ -612,6 +612,19 @@ final class ProbeStorageService
         return ['container'=>$container,'available'=>$this->freeCapacityForContainer($probe,$container)];
     }
 
+    /** Existing content and all commitments, including this transfer, must still fit. */
+    public function assertTransferDestinationStillFits(NeumannProbe $probe, string $uid, array $types): void
+    {
+        $container = $this->requiredContainer($probe, $uid);
+        foreach ($types as $type) {
+            if (in_array($type, $container->strictExclusionFilter, true)) { throw new MannyActionException(422, 'storage_exclusion', 'La destination refuse cette cargaison.'); }
+        }
+        $snapshot = $this->capacitySnapshot($probe);
+        if (round(($snapshot['used'][$container->id] ?? 0) + ($snapshot['incoming'][$container->id] ?? 0), 4) > $container->capacity + self::EPSILON) {
+            throw new MannyActionException(409, 'destination_unavailable', 'La destination ne dispose plus de la place réservée.');
+        }
+    }
+
     public function prepareCraftingBatch(NeumannProbe $probe): CraftingBatchInventory
     {
         // The caller already owns the probe and all batch Manny locks. Keep actor -> inventory order.
