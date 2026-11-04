@@ -370,7 +370,7 @@
         const isAdditionalContainer = action && action.kind === "item" && action.itemType === "additional_container";
         const jettisonLabel = isAdditionalContainer
             ? tr("detachStorageContainer", "Detach container")
-            : tr("jettisonLine", "Jettison line");
+            : tr("jettisonLine", "Jettison a quantity");
         const jettisonVisibleLabel = isAdditionalContainer
             ? tr("detachStorageContainerShort", "Detach")
             : tr("jettison", "Jettison");
@@ -878,12 +878,12 @@
     }
 
     function inventoryLineFormOpen() {
-        return Boolean(document.querySelector(".inventory-move-form, .inventory-detach-container-form"));
+        return Boolean(document.querySelector(".inventory-move-form, .inventory-detach-container-form, .inventory-jettison-form"));
     }
 
     function inventoryLineFormActive() {
         return document.activeElement instanceof Element
-            && Boolean(document.activeElement.closest(".inventory-move-form, .inventory-detach-container-form"));
+            && Boolean(document.activeElement.closest(".inventory-move-form, .inventory-detach-container-form, .inventory-jettison-form"));
     }
 
     function shouldPreserveInventoryLineForm() {
@@ -1132,20 +1132,54 @@
         };
     }
 
-    async function jettisonInventoryLine(line) {
-        const kind = line.dataset.lineKind || "";
-        if (kind === "resource") {
+    function renderJettisonForm(line) {
+        const slot = line.querySelector(".inventory-line-form-slot");
+        if (!slot) {
+            return;
+        }
+        if (slot.querySelector(".inventory-jettison-form")) {
+            slot.innerHTML = "";
+            state.inventoryLineFormTouchedAt = 0;
+            return;
+        }
+        closeInventoryLineForms(slot);
+        const isResource = line.dataset.lineKind === "resource";
+        const maximum = isResource ? Number(line.dataset.maxAmount) : splitLineIds(line.dataset.itemIds).length;
+        const defaultQuantity = isResource ? Math.min(0.1, maximum) : 1;
+        slot.innerHTML = '<form class="inventory-jettison-form">'
+            + '<p>' + window.VNG.escapeHtml(tr("confirmJettisonQuantity", "Jettison the selected quantity into space?")) + '</p>'
+            + '<label>' + window.VNG.escapeHtml(tr("jettisonAmount", "Amount to jettison")) + (isResource ? ' (ECE)' : '')
+            + '<input name="quantity" type="number" min="' + (isResource ? '0.0001' : '1')
+            + '" step="' + (isResource ? '0.0001' : '1') + '" max="' + window.VNG.escapeHtml(String(maximum))
+            + '" value="' + window.VNG.escapeHtml(String(defaultQuantity)) + '" required></label>'
+            + '<button type="submit">' + window.VNG.escapeHtml(tr("confirmJettison", "Confirm jettison")) + '</button>'
+            + '<button type="button" class="inventory-jettison-cancel">' + window.VNG.escapeHtml(tr("cancel", "Cancel")) + '</button>'
+            + '</form>';
+        markInventoryLineFormTouched();
+        const input = slot.querySelector('input[name="quantity"]');
+        input?.focus();
+        input?.select();
+    }
+
+    async function jettisonInventoryLine(line, quantity) {
+        const isResource = line.dataset.lineKind === "resource";
+        const itemIds = splitLineIds(line.dataset.itemIds);
+        const maximum = isResource ? Number(line.dataset.maxAmount) : itemIds.length;
+        if (!Number.isFinite(quantity) || !Number.isFinite(maximum) || quantity <= 0 || quantity > maximum || (!isResource && !Number.isInteger(quantity))) {
+            throw new Error(tr("invalidJettisonQuantity", "Enter a valid quantity within the available stock."));
+        }
+        if (isResource) {
             return window.VNG.apiJson(window.VNG.probeApiPath("/inventory/" + encodeURIComponent(line.dataset.stockId || line.dataset.resourceType || "") + "/jettison"), {
                 "method": "POST",
                 "body": JSON.stringify({
-                    "amount": Number.parseFloat(line.dataset.maxAmount || "0"),
+                    "amount": quantity,
                     "containerId": line.dataset.containerId || "",
                 }),
             });
         }
 
         let latest = null;
-        for (const itemId of splitLineIds(line.dataset.itemIds)) {
+        for (const itemId of itemIds.slice(0, quantity)) {
             latest = await window.VNG.apiJson(window.VNG.probeApiPath("/inventory/" + encodeURIComponent(itemId) + "/jettison"), {
                 "method": "POST",
                 "body": JSON.stringify({}),
@@ -1303,6 +1337,11 @@
             return;
         }
 
+        if (event.target.closest(".inventory-jettison-cancel")) {
+            closeSubmittedInventoryLineForm(event.target.closest(".inventory-jettison-form"));
+            return;
+        }
+
         const renameContainerButton = event.target.closest(".inventory-container-rename-button");
         if (renameContainerButton) {
             toggleStorageContainerRenameForm();
@@ -1337,26 +1376,45 @@
             await renderDetachStorageContainerForm(line);
             return;
         }
-        if (!line || !window.confirm(tr("confirmJettisonLine", "Jettison this storage line into space?"))) {
-            return;
+        if (line) {
+            renderJettisonForm(line);
         }
-
-        await runApiOrder(
-            "inventory-status",
-            tr("orderSent", "Order transmitted..."),
-            () => jettisonInventoryLine(line),
-            async (data) => {
-                setText("inventory-status", tr("jettisonAccepted", "Inventory entry jettisoned into space."));
-                if (data.inventory) {
-                    renderInventory(data.inventory);
-                }
-                await refreshInventoryPage();
-            }
-        );
     }
 
     async function handleInventorySubmit(event) {
         if (!(event.target instanceof Element)) {
+            return;
+        }
+
+        if (event.target.classList.contains("inventory-jettison-form")) {
+            event.preventDefault();
+            const form = event.target;
+            const line = form.closest(".inventory-container-line");
+            if (!line || form.dataset.submitting === "1" || !form.reportValidity()) {
+                return;
+            }
+            const quantity = Number(new FormData(form).get("quantity"));
+            form.dataset.submitting = "1";
+            const button = form.querySelector('button[type="submit"]');
+            button.disabled = true;
+            try {
+                await runApiOrder(
+                    "inventory-status",
+                    tr("orderSent", "Order transmitted..."),
+                    () => jettisonInventoryLine(line, quantity),
+                    async (data) => {
+                        setText("inventory-status", tr("jettisonAccepted", "Inventory entry jettisoned into space."));
+                        closeSubmittedInventoryLineForm(form);
+                        if (data.inventory) {
+                            renderInventory(data.inventory);
+                        }
+                        await refreshInventoryPage();
+                    }
+                );
+            } finally {
+                form.dataset.submitting = "0";
+                button.disabled = false;
+            }
             return;
         }
 
@@ -1457,7 +1515,7 @@
         panel?.addEventListener("submit", handleInventorySubmit);
         ["focusin", "pointerdown", "input"].forEach((eventName) => {
             panel?.addEventListener(eventName, (event) => {
-                if (event.target instanceof Element && event.target.closest(".inventory-move-form, .inventory-detach-container-form")) {
+                if (event.target instanceof Element && event.target.closest(".inventory-move-form, .inventory-detach-container-form, .inventory-jettison-form")) {
                     markInventoryLineFormTouched();
                 }
             });
@@ -1466,7 +1524,7 @@
             if (!(event.target instanceof Element)) {
                 return;
             }
-            if (event.target.closest(".inventory-move-form, .inventory-detach-container-form")) {
+            if (event.target.closest(".inventory-move-form, .inventory-detach-container-form, .inventory-jettison-form")) {
                 markInventoryLineFormTouched();
             }
             const form = event.target.closest(".inventory-detach-container-form");

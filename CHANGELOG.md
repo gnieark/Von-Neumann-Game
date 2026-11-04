@@ -4,6 +4,10 @@ Toutes les modifications notables de Von Neumann Game seront documentées ici, a
 
 ## 2026-11-04
 
+### Changed
+
+- WebUI `/inventories` : l’éjection ouvre un formulaire de confirmation avec une quantité modifiable, au lieu de la boîte de dialogue JavaScript qui jetait toute la ligne. Valeur initiale de 1 pour les objets à l’unité, de 0,1 ECE pour les matériaux bruts, ou du stock total s’il est inférieur à 0,1 ECE. Saisie conservée pendant les rafraîchissements automatiques et quantité limitée au stock de la ligne. Contrat API inchangé.
+
 ### Added
 
 - Vampirisme, lot V8 : validation finale API/moteur et concurrence SQLite/MariaDB, répétition des migrations et de l’initialisation unique sur données restaurées avec transferts actifs et schéma neuf, vérification du retour arrière. Ajout du test autonome `ProbeLootingLaunchRehearsalTests.php` et de la procédure opérateur avec matrice de couverture (`docs/probe-looting-release.md`). Correction de l’empreinte SQLite des sauvegardes : la base temporaire de connexion ne bloque plus la restauration dans un nouveau processus ; scénario CLI ajouté. API **v154** inchangée. La base de développement utilisée pour la répétition a été intégralement restaurée ; aucune mise en service durable.

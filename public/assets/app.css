@@ -3939,6 +3939,7 @@ button.account-menu-item {
     grid-column: 1 / -1;
 }
 
+.inventory-jettison-form,
 .inventory-move-form,
 .inventory-detach-container-form {
     display: grid;
@@ -3951,6 +3952,11 @@ button.account-menu-item {
     background: rgba(255,255,255,.04);
 }
 
+.inventory-jettison-form {
+    grid-template-columns: minmax(130px, 1fr) auto auto;
+}
+
+.inventory-jettison-form p,
 .inventory-move-form p,
 .inventory-detach-container-form p {
     grid-column: 1 / -1;
@@ -4209,6 +4215,7 @@ button.account-menu-item {
     .manny-form,
     .inventory-card,
     .storage-rules-form,
+    .inventory-jettison-form,
     .inventory-move-form,
     .inventory-detach-container-form {
         grid-template-columns: 1fr;
@@ -4269,6 +4276,7 @@ button.account-menu-item {
         align-items: stretch;
     }
 
+    .inventory-jettison-form,
     .inventory-move-form,
     .inventory-detach-container-form,
     .storage-rules-form button,
