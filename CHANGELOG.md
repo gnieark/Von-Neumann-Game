@@ -4,6 +4,10 @@ Toutes les modifications notables de Von Neumann Game seront documentées ici, a
 
 ## 2026-11-04
 
+### Fixed
+
+- Documentation `/api-docs` : fusion des deux clés `description` du transfert Manny qui empêchaient Swagger UI de lire `openapi.yaml`. Textes conservés, contrat et version API inchangés.
+
 ### Changed
 
 - WebUI `/inventories` : l’éjection ouvre un formulaire de confirmation avec une quantité modifiable, au lieu de la boîte de dialogue JavaScript qui jetait toute la ligne. Valeur initiale de 1 pour les objets à l’unité, de 0,1 ECE pour les matériaux bruts, ou du stock total s’il est inférieur à 0,1 ECE. Saisie conservée pendant les rafraîchissements automatiques et quantité limitée au stock de la ligne. Contrat API inchangé.

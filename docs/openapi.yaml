@@ -204,6 +204,13 @@ paths:
       tags: [mannies, inventories]
       summary: Transfer contents between an onboard container and sector storage
       description: >-
+        Requires an idle embarked Manny and a stationary probe. containerId fixes the onboard source or
+        destination. Resources use the configured Manny cargo and round-trip duration; items use whole-object salvage
+        transport. Source contents and destination capacity are reserved until terminal settlement. Only metals, ice and carbon_compounds are accepted as resources, in ECE.
+        Any resources object containing deuterium is rejected with 400 bad_request in either direction, including
+        mixed-resource requests and zero quantities, before any stock or capacity reservation. Idempotency keys are account-wide and bind method, path and
+        canonical JSON. Replaying a matching key returns the original response even after completion.
+
         An inspected inactive foreign probe container is also accepted, using
         objectId probe-{victimProbeId}-container-{sourceContainerUid} and direction from_storage only.
         The probeId in the URL and containerId designate the receiving probe and its destination.
@@ -329,12 +336,6 @@ paths:
                       type: string
                       minLength: 1
                     minItems: 1
-      description: Requires an idle embarked Manny and a stationary probe. containerId fixes the onboard source or
-        destination. Resources use the configured Manny cargo and round-trip duration; items use whole-object salvage
-        transport. Source contents and destination capacity are reserved until terminal settlement. Only metals, ice and carbon_compounds are accepted as resources, in ECE.
-        Any resources object containing deuterium is rejected with 400 bad_request in either direction, including
-        mixed-resource requests and zero quantities, before any stock or capacity reservation. Idempotency keys are account-wide and bind method, path and
-        canonical JSON. Replaying a matching key returns the original response even after completion.
   /api/probe/{probeId}/storage-transfers/{transferId}:
     get:
       tags: [mannies]
