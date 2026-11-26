@@ -59,7 +59,7 @@ use VonNeumannGame\Sector\SectorGrid;
 final class ApiKernel
 {
     /** Bump when the public API contract changes. */
-    public const API_VERSION = 154;
+    public const API_VERSION = 155;
     private ?ApiRouter $router = null;
     private ?ForumApiController $forumController = null;
     private ?ProbeManniesApiController $probeManniesController = null;
@@ -220,6 +220,7 @@ final class ApiKernel
             ApiRoute::regex('#^/api/probe/(\d+)/mannies/([^/]+)$#', ['GET'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute($ctx, fn(Player $player, NeumannProbe $probe): ApiResponse => $this->probeManniesController()->detail($player, $ctx->stringParam(1), $probe), $ctx->intParam(0), ['GET'])),
             ApiRoute::regex('#^/api/probe/mannies/([^/]+)$#', ['PATCH'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedRoute($ctx->method, ['PATCH'], $ctx->headers, fn(Player $player): ApiResponse => $this->probeManniesController()->rename($player, $ctx->stringParam(0), $ctx->body))),
             ApiRoute::regex('#^/api/probe/missions/([^/]+)/abandon$#', ['POST'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedRoute($ctx->method, ['POST'], $ctx->headers, fn(Player $player): ApiResponse => $this->probeMissionAbandonResponse($player, $ctx->stringParam(0)))),
+            ApiRoute::regex('#^/api/probe/(\d+)/messages/(\d+)/reply-to-expected-answers$#', ['POST'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute($ctx, fn(Player $player, NeumannProbe $probe): ApiResponse => $this->probeMessageExpectedReplyResponse($player, $probe, $ctx->intParam(1), $ctx->body), $ctx->intParam(0), ['POST'])),
             ApiRoute::regex('#^/api/probe/(\d+)/messages/(\d+)/read$#', ['PATCH'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute($ctx, fn(Player $player, NeumannProbe $probe): ApiResponse => $this->probeMessageReadResponse($player, $ctx->intParam(1), $probe), $ctx->intParam(0), ['PATCH'])),
             ApiRoute::regex('#^/api/probe/messages/(\d+)/read$#', ['PATCH'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedRoute($ctx->method, ['PATCH'], $ctx->headers, fn(Player $player): ApiResponse => $this->probeMessageReadResponse($player, $ctx->intParam(0)))),
             ApiRoute::regex('#^/api/probe/(\d+)/logbook-pages/(\d+)$#', ['GET', 'PATCH', 'DELETE'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute(
@@ -1773,6 +1774,83 @@ final class ApiKernel
         ]);
     }
 
+    private function messageExpectedAnswers(mixed $answers, bool $explicitNull = false): array|ApiResponse
+    {
+        $invalid = static fn(): ApiResponse => ApiResponse::error(400, 'bad_request', 'expectedAnswers must be a list of at most 10 choices with unique values (1–64 characters) and labels (1–200 characters).');
+        if ($explicitNull || !is_array($answers) || !array_is_list($answers) || count($answers) > 10) {
+            return $invalid();
+        }
+        $values = [];
+        foreach ($answers as $answer) {
+            if (!is_array($answer) || count($answer) !== 2 || !isset($answer['value'], $answer['label'])) {
+                return $invalid();
+            }
+            foreach (['value' => 64, 'label' => 200] as $key => $limit) {
+                if (!is_string($answer[$key]) || trim($answer[$key]) === '' || preg_match_all('/./us', $answer[$key]) > $limit) {
+                    return $invalid();
+                }
+            }
+            if (in_array($answer['value'], $values, true)) {
+                return $invalid();
+            }
+            $values[] = $answer['value'];
+        }
+        return $answers;
+    }
+
+    private function probeMessageExpectedReplyResponse(Player $player, NeumannProbe $probe, int $messageId, ?string $body): ApiResponse
+    {
+        $probe = $this->movements->refreshProbeMovementState($probe);
+        $this->movements->ensureProbeOperational($probe);
+        $source = $this->messages->findById($messageId);
+        if ($source === null || $source->recipientType !== ProbeMessage::ENDPOINT_PROBE || $source->recipientProbeId !== $probe->id) {
+            return ApiResponse::error(404, 'not_found', 'Message not found.');
+        }
+        if ($source->expectedAnswers === []) {
+            return ApiResponse::error(409, 'message_not_awaiting_answer', 'This message no longer expects an answer.');
+        }
+        $data = $this->decodeJsonBody($body);
+        if (!is_array($data) || !isset($data['answer']) || !is_string($data['answer'])) {
+            return ApiResponse::error(400, 'bad_request', 'An answer value is required.');
+        }
+        $label = null;
+        foreach ($source->expectedAnswers as $answer) {
+            if ($answer['value'] === $data['answer']) { $label = $answer['label']; break; }
+        }
+        if ($label === null) {
+            return ApiResponse::error(422, 'invalid_message_answer', 'The answer must match an expected value.');
+        }
+        if ($source->senderType === ProbeMessage::ENDPOINT_PROBE) {
+            $recipient = $this->probes->findById($source->senderProbeId);
+            if ($recipient === null) {
+                return ApiResponse::error(404, 'not_found', 'Recipient probe not found.');
+            }
+            $recipient = $this->movements->refreshProbeMovementState($recipient);
+            if (!$this->scut->canSectorsCommunicate($probe->currentSector, $recipient->currentSector)) {
+                return ApiResponse::error(422, 'probe_not_in_same_sector', 'Recipient probe must be in the same sector or inside the same SCUT network coverage.');
+            }
+        } elseif ($source->senderType === ProbeMessage::ENDPOINT_PLANET) {
+            // Planet IDs are local to a sector: never reply to a namesake elsewhere.
+            if ($probe->currentSector != $source->sector || $this->currentSectorIntelligentLifePlanet($player, $probe, $source->senderId) === null) {
+                return ApiResponse::error(422, 'invalid_message_recipient', 'Recipient planet must be an inhabited planet in the current sector.');
+            }
+        } else {
+            return ApiResponse::error(422, 'invalid_message_recipient', 'This sender cannot receive replies.');
+        }
+        $result = $this->messages->replyToExpectedAnswers($source, fn(): ProbeMessage => $this->messages->createForEndpoints(
+            ProbeMessage::ENDPOINT_PROBE, (string) $probe->id, null, $probe->id,
+            $source->senderType, $source->senderId, $source->senderName, $source->senderProbeId,
+            $probe->currentSector, "inreplyTomessageId {$source->id}:\n{$label}",
+        ));
+        if ($result === null) {
+            return ApiResponse::error(409, 'message_not_awaiting_answer', 'This message no longer expects an answer.');
+        }
+        return new ApiResponse(201, [
+            'message' => $this->probeMessageArray($player, $result[0]),
+            'sourceMessage' => $this->probeMessageArray($player, $result[1]),
+        ]);
+    }
+
     private function probeMessageSendResponse(Player $player, ?string $body, ?NeumannProbe $probe = null): ApiResponse
     {
         $probe = $this->movements->refreshProbeMovementState($probe ?? $this->requiredProbe($player));
@@ -1785,6 +1863,11 @@ final class ApiKernel
         $messageBody = isset($data['body']) && is_string($data['body']) ? trim($data['body']) : '';
         if ($messageBody === '' || strlen($messageBody) > 2000) {
             return ApiResponse::error(400, 'bad_request', 'Message body must contain 1 to 2000 characters.');
+        }
+
+        $expectedAnswers = $this->messageExpectedAnswers($data['expectedAnswers'] ?? [], array_key_exists('expectedAnswers', $data) && $data['expectedAnswers'] === null);
+        if ($expectedAnswers instanceof ApiResponse) {
+            return $expectedAnswers;
         }
 
         $recipient = $this->messageRecipientEndpoint($data);
@@ -1821,6 +1904,7 @@ final class ApiKernel
                 $recipientProbe->id,
                 $probe->currentSector,
                 $messageBody,
+                $expectedAnswers,
             );
 
             return new ApiResponse(201, ['message' => $this->probeMessageArray($player, $message)]);
@@ -1842,6 +1926,7 @@ final class ApiKernel
             null,
             $probe->currentSector,
             $messageBody,
+            $expectedAnswers,
         );
         $this->missions->handlePlanetReply($probe, $recipientPlanet['id'], $messageBody);
 
@@ -3328,6 +3413,7 @@ final class ApiKernel
                 'relative' => (new PlayerReferenceFrame($player->homeSector))->globalToRelative($message->sector),
             ],
             'body' => $message->body,
+            'expectedAnswers' => $message->expectedAnswers,
             'createdAt' => $message->createdAt,
         ];
 

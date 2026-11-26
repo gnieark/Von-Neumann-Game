@@ -2,7 +2,7 @@ openapi: 3.0.3
 # Internal SQL stock lifecycle/forgotten-Manny migration does not alter public stock representations.
 info:
   title: Von Neumann Game API
-  version: '154'
+  version: '155'
   description: >
     Authenticated endpoints are rate-limited per bearer token using a shared
     sliding window. Whenever the rate limiter is consulted and available,
@@ -390,7 +390,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiVersionResponse'
               example:
-                apiVersion: 154
+                apiVersion: 155
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
   /api/session:
@@ -1621,6 +1621,63 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/probe/{probeId}/messages/{messageId}/reply-to-expected-answers:
+    post:
+      tags: [messaging]
+      summary: Reply to one of a received message's expected answers
+      description: >
+        Only the recipient probe can answer. Atomically creates an unread reply
+        addressed to the original sender and clears the source expectedAnswers to [].
+        The reply body is "inreplyTomessageId <messageId>:" followed by a newline
+        and the chosen label. The answer field selects the exact value, not the label.
+        Probe senders must be in the same sector or reachable via the same active SCUT
+        network; planet senders must be inhabited planets in their original sector,
+        which must also be the replying probe's current sector. Unknown senders cannot
+        receive replies. Any failure preserves the form and creates no reply.
+        Concurrent or repeated replies after closure return 409. Every choice closes
+        the form, including a postponement. This endpoint does not trigger mission logic.
+      parameters:
+        - $ref: '#/components/parameters/ProbeId'
+        - $ref: '#/components/parameters/ProbeMessageId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answer]
+              properties:
+                answer:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+            example:
+              answer: accept
+      responses:
+        '201':
+          description: Reply created and source form closed atomically
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, sourceMessage]
+                properties:
+                  message:
+                    $ref: '#/components/schemas/ProbeMessage'
+                  sourceMessage:
+                    $ref: '#/components/schemas/ProbeMessage'
+        '400':
+          description: Missing or malformed answer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Probe cannot be controlled by this player
+        '404':
+          description: Message absent, not addressed to this probe, or sender probe absent
+        '409':
+          description: Message has no remaining expected answers (message_not_awaiting_answer)
+        '422':
+          description: Invalid choice, unreachable recipient, or sender unable to receive replies
   /api/probe/{probeId}/messages/{messageId}/read:
     parameters:
       - $ref: '#/components/parameters/ProbeId'
@@ -7715,11 +7772,42 @@ components:
         recipientNotified:
           type: boolean
           description: Confirms that a persistent recipient alert exists; retries do not duplicate it.
+    ExpectedAnswers:
+      type: array
+      maxItems: 10
+      default: []
+      description: >
+        Optional on creation; omission or [] means no form. Null is invalid.
+        Values must be unique and values and labels must not be whitespace-only.
+        Every accepted choice clears the entire list. Labels are displayed and sent
+        verbatim; values are stable identifiers and are matched exactly.
+      items:
+        type: object
+        additionalProperties: false
+        required: [value, label]
+        properties:
+          value:
+            type: string
+            minLength: 1
+            maxLength: 64
+          label:
+            type: string
+            minLength: 1
+            maxLength: 200
+      example:
+        - value: accept
+          label: Oui
+        - value: decline
+          label: Non
+        - value: later
+          label: Plus tard
     ProbeMessageSendRequest:
       type: object
       required: [body]
       description: Provide `recipient`, or alternatively `recipientId` with optional `recipientType`. If no type is provided, `probe` is used.
       properties:
+        expectedAnswers:
+          $ref: '#/components/schemas/ExpectedAnswers'
         recipient:
           $ref: '#/components/schemas/ProbeMessageRecipientRequest'
         recipientId:
@@ -8090,8 +8178,10 @@ components:
           $ref: '#/components/schemas/Pagination'
     ProbeMessage:
       type: object
-      required: [id, sender, recipient, sector, body, status, readAt, createdAt, updatedAt]
+      required: [id, sender, recipient, sector, body, expectedAnswers, status, readAt, createdAt, updatedAt]
       properties:
+        expectedAnswers:
+          $ref: '#/components/schemas/ExpectedAnswers'
         id:
           type: integer
         sender:
@@ -8121,8 +8211,10 @@ components:
           format: date-time
     ProbeSentMessage:
       type: object
-      required: [id, sender, recipient, sector, body, createdAt]
+      required: [id, sender, recipient, sector, body, expectedAnswers, createdAt]
       properties:
+        expectedAnswers:
+          $ref: '#/components/schemas/ExpectedAnswers'
         id:
           type: integer
         sender:

@@ -4537,6 +4537,13 @@ $messageToSameScutProbe = $kernel->handle('POST', '/api/probe/messages', $multiP
 $test->assertEquals(201, $messageToSameScutProbe->status, 'default probe can send a message to a same-SCUT owned probe');
 $sameScutProbeReadMessage = $kernel->handle('PATCH', '/api/probe/' . $sameSectorProbe->id . '/messages/' . (int) ($messageToSameScutProbe->body['message']['id'] ?? 0) . '/read', $multiProbeHeaders);
 $test->assertEquals(200, $sameScutProbeReadMessage->status, 'PATCH /api/probe/{probeId}/messages/{messageId}/read marks same-SCUT owned probe messages read');
+$scutForm = $kernel->handle('POST', '/api/probe/' . $primaryProbe->id . '/messages', $multiProbeHeaders, json_encode([
+    'recipient' => ['type' => 'probe', 'id' => $sameSectorProbe->id], 'body' => 'SCUT form',
+    'expectedAnswers' => [['value' => 'yes', 'label' => 'Oui']],
+], JSON_THROW_ON_ERROR));
+$test->assertEquals(201, $scutForm->status, 'SCUT form created');
+$scutReply = $kernel->handle('POST', '/api/probe/' . $sameSectorProbe->id . '/messages/' . $scutForm->body['message']['id'] . '/reply-to-expected-answers', $multiProbeHeaders, '{"answer":"yes"}');
+$test->assertEquals(201, $scutReply->status, 'form reply can reach sender through SCUT');
 $createdLogbookIds = [];
 for ($i = 1; $i <= 12; $i++) {
     $createLogbookPage = $kernel->handle('POST', '/api/probe/' . $sameSectorProbe->id . '/logbook-page', $multiProbeHeaders, json_encode([
@@ -4845,7 +4852,7 @@ $test->assertEquals(404, $missingDefaultProbe->status, 'PATCH /api/probe/{probeI
 
 $apiVersion = $kernel->handle('GET', '/api/version');
 $test->assertEquals(200, $apiVersion->status, 'GET /api/version is public');
-$test->assertEquals(154, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
+$test->assertEquals(155, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
 $test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiDocument['info']['version'] ?? null, 'main OpenAPI version matches the public API version');
 $test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiOthersDocument['info']['version'] ?? null, 'Others OpenAPI version matches the public API version');
 $test->assertEquals(['active', 'inactive'], $openApiDocument['components']['schemas']['MannyProbeInspectionReport']['properties']['activityStatus']['enum'] ?? null, 'inspection report contract exposes only binary owner activity');
@@ -9900,6 +9907,7 @@ if ($createdProbe !== null && $stationaryNeighborProbe !== null && $movingNeighb
     $test->assert(in_array('Signal de bienvenue', $olderSentBodies, true), 'older sent message page can reach messages beyond the first 50');
     $invalidSentLimitMessagePage = $kernel->handle('GET', '/api/probe/messages/sent?limit=0', $headers);
     $test->assertEquals(400, $invalidSentLimitMessagePage->status, 'GET /api/probe/messages/sent rejects a zero limit');
+    require __DIR__ . '/Support/MessageExpectedAnswersApiTests.php';
 }
 
 $inventoryItems = $sector->body['inventory']['items'] ?? [];

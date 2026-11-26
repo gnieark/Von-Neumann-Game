@@ -40,6 +40,11 @@ final class SchemaInitializer
         return [$this->driver === 'mysql' ? $this->withMysqlEngine($sql) : $sql];
     }
 
+    public function messageExpectedAnswersColumn(): string
+    {
+        return "TEXT NOT NULL DEFAULT '[]'";
+    }
+
     private function statements(): array
     {
         $id = $this->driver === 'mysql' ? 'INT AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
@@ -58,6 +63,7 @@ final class SchemaInitializer
                 active_asteroid_id VARCHAR(255) GENERATED ALWAYS AS (CASE WHEN status IN ('accelerating','coasting','crossing_sector','orbiting_black_hole') THEN asteroid_id ELSE NULL END) STORED"
             : '';
 
+        $expectedAnswersColumn = $this->messageExpectedAnswersColumn();
         $statements = [
             "CREATE TABLE IF NOT EXISTS players (
                 id $id,
@@ -352,6 +358,7 @@ final class SchemaInitializer
                 sector_y INTEGER NOT NULL,
                 sector_z INTEGER NOT NULL,
                 body TEXT NOT NULL,
+                expected_answers $expectedAnswersColumn,
                 status $text NOT NULL,
                 read_at $nullableText,
                 created_at $text NOT NULL,

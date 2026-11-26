@@ -30,5 +30,6 @@ final class ProbeMessage
         public ?string $readAt,
         public readonly string $createdAt,
         public string $updatedAt,
+        public readonly array $expectedAnswers = [],
     ) {}
 }

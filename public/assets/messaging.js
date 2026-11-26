@@ -15,6 +15,7 @@
         "sentMessagePagination": null,
     };
 
+    const pendingAnswers = new Set();
     let i18n = {};
     let refreshTimer = null;
     let loadInProgress = false;
@@ -289,6 +290,13 @@
                 + "</div>"
                 + "<p class=\"probe-message-body\">" + window.VNG.escapeHtml(message.body || "") + "</p>"
                 + "<div class=\"probe-message-actions\">"
+                    + (activeFolder === "received" && Array.isArray(message.expectedAnswers)
+                        ? message.expectedAnswers.map((answer) => (
+                            "<button type=\"button\" data-message-answer-id=\"" + window.VNG.escapeHtml(message.id)
+                            + "\" data-message-answer-value=\"" + window.VNG.escapeHtml(answer.value) + "\""
+                            + (pendingAnswers.has(String(message.id)) ? " disabled" : "") + ">"
+                            + window.VNG.escapeHtml(answer.label) + "</button>"
+                        )).join("") : "")
                     + "<button class=\"probe-message-read-button\" data-message-read-id=\"" + window.VNG.escapeHtml(message.id) + "\" type=\"button\"" + (isUnread ? "" : " hidden") + ">"
                         + window.VNG.escapeHtml(tr("markMessageRead", "Mark read"))
                     + "</button>"
@@ -342,6 +350,42 @@
         renderMessages();
         if (messagesForFolder(nextFolder).length === 0 && paginationForFolder(nextFolder) === null) {
             loadMessages({"folder": nextFolder, "silent": true});
+        }
+    }
+
+    async function replyToExpectedAnswers(messageId, answer) {
+        if (!messageId || pendingAnswers.has(String(messageId))) {
+            return;
+        }
+        const probeId = state.currentProbeId;
+        const path = window.VNG.probeApiPath("/messages/" + encodeURIComponent(messageId) + "/reply-to-expected-answers");
+        pendingAnswers.add(String(messageId));
+        renderMessages();
+        setText("message-status", tr("orderSent", "Order transmitted..."));
+        try {
+            const response = await window.VNG.apiJson(path, {
+                "method": "POST",
+                "body": JSON.stringify({answer}),
+            });
+            if (state.currentProbeId !== probeId) {
+                return;
+            }
+            state.receivedMessages = state.receivedMessages.map((message) => (
+                String(message.id) === String(messageId) ? response.sourceMessage : message
+            ));
+            state.sentMessages = [];
+            state.sentMessagePagination = null;
+            setText("message-status", tr("messageSent", "Message transmitted."));
+            if (state.currentMessageFolder === "sent") {
+                await loadMessages({"folder": "sent", "silent": true});
+            }
+        } catch (error) {
+            // Refresh stale forms (including another tab's successful reply), then retain the error.
+            await loadMessages({"folder": "received", "silent": true});
+            setText("message-status", error.message || tr("requestDenied", "Request denied"));
+        } finally {
+            pendingAnswers.delete(String(messageId));
+            renderMessages();
         }
     }
 
@@ -468,6 +512,11 @@
             });
         });
         document.getElementById("messages-list")?.addEventListener("click", (event) => {
+            const answerButton = event.target.closest("[data-message-answer-id]");
+            if (answerButton) {
+                replyToExpectedAnswers(answerButton.dataset.messageAnswerId, answerButton.dataset.messageAnswerValue);
+                return;
+            }
             const button = event.target.closest("[data-message-read-id]");
             if (button) {
                 markMessageRead(button.dataset.messageReadId || "");

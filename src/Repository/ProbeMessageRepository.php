@@ -39,13 +39,14 @@ final class ProbeMessageRepository
         ?int $recipientProbeId,
         SectorCoordinates $sector,
         string $body,
+        array $expectedAnswers = [],
     ): ProbeMessage
     {
         $now = gmdate('c');
         $stmt = $this->pdo->prepare(
             'INSERT INTO probe_messages
-             (sender_type, sender_id, sender_name, sender_probe_id, recipient_type, recipient_id, recipient_name, recipient_probe_id, sector_x, sector_y, sector_z, body, status, read_at, created_at, updated_at)
-             VALUES (:sender_type, :sender_id, :sender_name, :sender_probe_id, :recipient_type, :recipient_id, :recipient_name, :recipient_probe_id, :sector_x, :sector_y, :sector_z, :body, :status, NULL, :created_at, :updated_at)'
+             (sender_type, sender_id, sender_name, sender_probe_id, recipient_type, recipient_id, recipient_name, recipient_probe_id, sector_x, sector_y, sector_z, body, expected_answers, status, read_at, created_at, updated_at)
+             VALUES (:sender_type, :sender_id, :sender_name, :sender_probe_id, :recipient_type, :recipient_id, :recipient_name, :recipient_probe_id, :sector_x, :sector_y, :sector_z, :body, :expected_answers, :status, NULL, :created_at, :updated_at)'
         );
         $stmt->execute([
             'sender_type' => $senderType,
@@ -60,6 +61,7 @@ final class ProbeMessageRepository
             'sector_y' => $sector->getY(),
             'sector_z' => $sector->getZ(),
             'body' => $body,
+            'expected_answers' => json_encode($expectedAnswers, JSON_THROW_ON_ERROR),
             'status' => ProbeMessage::STATUS_UNREAD,
             'created_at' => $now,
             'updated_at' => $now,
@@ -146,6 +148,21 @@ final class ProbeMessageRepository
         return (int) $stmt->fetchColumn();
     }
 
+    /** Claim the form before creating its reply; a failed insert rolls back the claim. */
+    public function replyToExpectedAnswers(ProbeMessage $source, callable $createReply): ?array
+    {
+        return (new \VonNeumannGame\Database\StorageTransaction($this->pdo, sqliteWriteIntent: false))->run(function () use ($source, $createReply): ?array {
+            $stmt = $this->pdo->prepare("UPDATE probe_messages SET expected_answers = '[]', updated_at = :now
+                WHERE id = :id AND recipient_probe_id = :recipient AND expected_answers <> '[]'");
+            $stmt->execute(['now' => gmdate('c'), 'id' => $source->id, 'recipient' => $source->recipientProbeId]);
+            if ($stmt->rowCount() !== 1) {
+                return null;
+            }
+            $reply = $createReply();
+            return [$reply, $this->findById($source->id)];
+        });
+    }
+
     public function markRead(ProbeMessage $message): ProbeMessage
     {
         if ($message->status === ProbeMessage::STATUS_READ && $message->readAt !== null) {
@@ -193,6 +210,7 @@ final class ProbeMessageRepository
             $row['read_at'] !== null ? (string) $row['read_at'] : null,
             (string) $row['created_at'],
             (string) $row['updated_at'],
+            json_decode($row['expected_answers'], true, 512, JSON_THROW_ON_ERROR),
         );
     }
 }
