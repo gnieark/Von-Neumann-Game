@@ -1,6 +1,7 @@
 AGENTS.md
 /config/database.json
 /config/redis.json
+/config/others-control-api.json
 # Composer
 /vendor/
 
