@@ -2,7 +2,7 @@ openapi: 3.0.3
 # Internal SQL stock lifecycle/forgotten-Manny migration does not alter public stock representations.
 info:
   title: Von Neumann Game API
-  version: '155'
+  version: '156'
   description: >
     Authenticated endpoints are rate-limited per bearer token using a shared
     sliding window. Whenever the rate limiter is consulted and available,
@@ -390,7 +390,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiVersionResponse'
               example:
-                apiVersion: 155
+                apiVersion: 156
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
   /api/session:
@@ -3256,14 +3256,17 @@ paths:
         `409 storage_container_reserved`. The container, its stored
         resources/items, and routing rules are removed from the probe inventory
         when the order is accepted, and the drop kit is consumed. On completion
-        the detached container is stored in sector JSON as attached to the
+        the detached container is stored in SQL as attached to the
         planet with the origin probe id, but planet-dropped containers are not
         exposed by sector observation endpoints yet. If the container contains
-        biological_archive items for an active Oracle mission, their delivery
-        count is recorded on the owning player's mission, independently of the
-        probe used. The destination must differ from the requesting planet and
+        biological_archive items, metadata.originPlanetId identifies their civilization.
+        Each archive credits only that world's Oracle mission for the owning player,
+        independently of the probe used. Mixed containers credit each mission separately;
+        repeated delivery of the same item never adds progress twice. Fully delivered,
+        terminal or unmatched missions receive no additional credit. The destination must differ from the requesting planet and
         have a habitability score strictly above the configured Oracle threshold;
-        otherwise the mission fails. After both archives are delivered, returning
+        otherwise only the matching mission that still needs archives fails. The two
+        archives may be delivered to different suitable planets. After both archives are delivered, returning
         any probe owned by that player to the requesting sector completes the
         mission and creates a planet-originated message announcing the future
         once-per-24-hours Oracle service.
@@ -5554,14 +5557,17 @@ paths:
         `409 storage_container_reserved`. The container, its stored
         resources/items, and routing rules are removed from the probe inventory
         when the order is accepted, and the drop kit is consumed. On completion
-        the detached container is stored in sector JSON as attached to the
+        the detached container is stored in SQL as attached to the
         planet with the origin probe id, but planet-dropped containers are not
         exposed by sector observation endpoints yet. If the container contains
-        biological_archive items for an active Oracle mission, their delivery
-        count is recorded on the owning player's mission, independently of the
-        probe used. The destination must differ from the requesting planet and
+        biological_archive items, metadata.originPlanetId identifies their civilization.
+        Each archive credits only that world's Oracle mission for the owning player,
+        independently of the probe used. Mixed containers credit each mission separately;
+        repeated delivery of the same item never adds progress twice. Fully delivered,
+        terminal or unmatched missions receive no additional credit. The destination must differ from the requesting planet and
         have a habitability score strictly above the configured Oracle threshold;
-        otherwise the mission fails. After both archives are delivered, returning
+        otherwise only the matching mission that still needs archives fails. The two
+        archives may be delivered to different suitable planets. After both archives are delivered, returning
         any probe owned by that player to the requesting sector completes the
         mission and creates a planet-originated message announcing the future
         once-per-24-hours Oracle service.
@@ -7266,7 +7272,15 @@ components:
           description: Whether pending steps may be completed in any order or must follow sortOrder.
         metadata:
           type: object
-          description: Public mission metadata. Sector coordinates, when present, are exposed as player-relative coordinates under `sector.relative`; inhabited-planet names that would reveal absolute coordinates are replaced by a public label.
+          description: Public mission metadata. Coordinates under sector.relative and destinationSector.relative are relative to the player. Oracle missions expose deliveredBiologicalArchives and archiveDeliveryState. destinationPlanetId and destinationSector identify the latest credited destination; earlier deliveries may have used other suitable planets. Internal archive UID receipts are not exposed.
+          properties:
+            deliveredBiologicalArchives:
+              type: integer
+              minimum: 0
+              maximum: 2
+            archiveDeliveryState:
+              type: string
+              enum: [collecting, awaiting_return, completed, failed, abandoned]
           additionalProperties: true
         createdByEvent:
           type: object
@@ -8656,7 +8670,7 @@ components:
           type: string
         type:
           type: string
-          enum: [atomic_3d_printer, manny, waypoint_bookmark, steel_bar, steel_plate, additional_container, micro_conductor, ceramic_insulator, crystal_substrate, dopant_matrix, integrated_circuit, electric_motor, battery_pack, linear_actuator, atomic_printer_part, deuterium_engine, solar_panel, scut_relay, scut_transit_beacon, thermal_protection_shell, parachute_pack, descent_guidance_module, atmospheric_drop_kit]
+          enum: [atomic_3d_printer, manny, waypoint_bookmark, steel_bar, steel_plate, additional_container, micro_conductor, ceramic_insulator, crystal_substrate, dopant_matrix, integrated_circuit, electric_motor, battery_pack, linear_actuator, atomic_printer_part, deuterium_engine, solar_panel, scut_relay, scut_transit_beacon, thermal_protection_shell, parachute_pack, descent_guidance_module, atmospheric_drop_kit, biological_archive]
         name:
           type: string
         containerSpace:
@@ -8681,6 +8695,10 @@ components:
             - $ref: '#/components/schemas/StorageContainerSummary'
         metadata:
           type: object
+          description: Biological archives require originPlanetId, the public identifier of their requesting planet. Transfers preserve it; no absolute source coordinates are included.
+          properties:
+            originPlanetId:
+              type: string
           additionalProperties: true
     ProbeInventoryItemTask:
       type: object
@@ -8690,7 +8708,7 @@ components:
           type: string
         type:
           type: string
-          enum: [atomic_3d_printer, manny, waypoint_bookmark, steel_bar, steel_plate, additional_container, micro_conductor, ceramic_insulator, crystal_substrate, dopant_matrix, integrated_circuit, electric_motor, battery_pack, linear_actuator, atomic_printer_part, deuterium_engine, solar_panel, scut_relay, scut_transit_beacon, thermal_protection_shell, parachute_pack, descent_guidance_module, atmospheric_drop_kit]
+          enum: [atomic_3d_printer, manny, waypoint_bookmark, steel_bar, steel_plate, additional_container, micro_conductor, ceramic_insulator, crystal_substrate, dopant_matrix, integrated_circuit, electric_motor, battery_pack, linear_actuator, atomic_printer_part, deuterium_engine, solar_panel, scut_relay, scut_transit_beacon, thermal_protection_shell, parachute_pack, descent_guidance_module, atmospheric_drop_kit, biological_archive]
         name:
           type: string
         currentTask:
@@ -9737,9 +9755,12 @@ components:
           description: Present only for detected Manny objects.
         cargo:
           $ref: '#/components/schemas/MannyCargo'
+        originPlanetId:
+          type: string
+          description: Source civilization for biological archives. Distinct origins have distinct drifting object IDs.
         itemType:
           type: string
-          enum: [waypoint_bookmark, steel_bar, steel_plate, micro_conductor, ceramic_insulator, crystal_substrate, dopant_matrix, integrated_circuit, electric_motor, battery_pack, linear_actuator, atomic_printer_part, deuterium_engine, solar_panel, scut_relay, scut_transit_beacon, thermal_protection_shell, parachute_pack, descent_guidance_module, atmospheric_drop_kit]
+          enum: [waypoint_bookmark, steel_bar, steel_plate, micro_conductor, ceramic_insulator, crystal_substrate, dopant_matrix, integrated_circuit, electric_motor, battery_pack, linear_actuator, atomic_printer_part, deuterium_engine, solar_panel, scut_relay, scut_transit_beacon, thermal_protection_shell, parachute_pack, descent_guidance_module, atmospheric_drop_kit, biological_archive]
           description: Present only for drifting item stacks.
         quantity:
           type: integer

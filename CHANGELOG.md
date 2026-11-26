@@ -4,6 +4,10 @@ Toutes les modifications notables de Von Neumann Game seront documentées ici, a
 
 ## 2026-11-26
 
+### Fixed
+
+- API **v156** : les archives biologiques conservent leur planète d’origine (`originPlanetId`) et chaque livraison crédite uniquement la mission Oracle correspondante du joueur. Les conteneurs mélangés sont répartis par civilisation, les livraisons répétées ne doublent plus les crédits et une mission attendant le retour n’absorbe plus les autres archives. Deux destinations admissibles restent possibles. Les retours concurrents ne déclenchent qu’une activation ; `archiveDeliveryState` distingue collecte, retour attendu et états terminaux. L’inventaire Web sépare les origines et les secteurs de destination des missions sont exposés relativement au joueur. Migration explicite SQL/JSON `scripts/one-shot-scripts/migrate-archive-provenance.php`, simulation par défaut, ambiguïtés bloquantes, sauvegarde/restauration sous maintenance et conservation des Oracles acquis. Procédure : `docs/oracle-archive-provenance.md`. Les deux contrats OpenAPI partagent la version 156.
+
 ### Added
 
 - API **v155** : formulaires de réponse dans la messagerie. Le POST accepte `expectedAnswers` (jusqu'à 10 choix `{value, label}`, valeurs uniques de 1 à 64 caractères, libellés de 1 à 200 caractères) et les messages reçus/envoyés exposent cette liste. Le nouvel endpoint `POST /api/probe/{probeId}/messages/{messageId}/reply-to-expected-answers`, réservé au destinataire, envoie la réponse préfixée par `inreplyTomessageId <messageId>:` et clôture le formulaire atomiquement ; une seconde réponse renvoie 409. Portée habituelle secteur/SCUT, aucun déclenchement de mission. La WebUI affiche les boutons dans les messages reçus. Migration explicite `php scripts/one-shot-scripts/migrate-message-expected-answers.php --apply` pour les bases existantes (JSON dans `probe_messages.expected_answers`, initialisé à `[]`). Les deux contrats OpenAPI partagent la version 155.

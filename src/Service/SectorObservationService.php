@@ -319,6 +319,7 @@ final class SectorObservationService
 
         if ($object instanceof SectorDriftingItem) {
             $data['itemType'] = $object->getItemType();
+            if ($object->getOriginPlanetId() !== null) { $data['originPlanetId'] = $object->getOriginPlanetId(); }
             $data['quantity'] = $object->getQuantity();
             $data['containerSpace'] = $object->getContainerSpace();
             $data['capacityUnit'] = $object->getCapacityUnit();

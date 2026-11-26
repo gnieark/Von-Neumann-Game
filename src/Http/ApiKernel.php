@@ -59,7 +59,7 @@ use VonNeumannGame\Sector\SectorGrid;
 final class ApiKernel
 {
     /** Bump when the public API contract changes. */
-    public const API_VERSION = 155;
+    public const API_VERSION = 156;
     private ?ApiRouter $router = null;
     private ?ForumApiController $forumController = null;
     private ?ProbeManniesApiController $probeManniesController = null;
@@ -3278,6 +3278,12 @@ final class ApiKernel
     private function missionArray(Player $player, Mission $mission): array
     {
         $metadata = $this->publicMissionData($player, $mission->metadata);
+        if ($mission->type === MissionService::ORACLE_MISSION_TYPE) {
+            $metadata['archiveDeliveryState'] = $mission->status !== Mission::STATUS_ACTIVE
+                ? $mission->status
+                : ((int) $mission->metadata['deliveredBiologicalArchives'] >= 2 ? 'awaiting_return' : 'collecting');
+            unset($metadata['deliveredArchiveUids']);
+        }
         $payload = [
             'id' => $mission->uid,
             'type' => $mission->type,
@@ -3327,7 +3333,7 @@ final class ApiKernel
                 $public[$key] = $this->publicPlanetName($value, null, 'Monde habite');
                 continue;
             }
-            if ($key === 'sector' && is_array($value) && $this->isCoordinateArray($value)) {
+            if (in_array($key, ['sector', 'destinationSector'], true) && is_array($value) && $this->isCoordinateArray($value)) {
                 $public[$key] = [
                     'relative' => $this->relativeCoordinatesFromArray($player, $value),
                 ];
@@ -3348,7 +3354,7 @@ final class ApiKernel
     {
         $public = [];
         foreach ($data as $key => $value) {
-            if ($key === 'sector' && is_array($value) && $this->isCoordinateArray($value)) {
+            if (in_array($key, ['sector', 'destinationSector'], true) && is_array($value) && $this->isCoordinateArray($value)) {
                 $public[$key] = [
                     'relative' => $this->relativeCoordinatesFromArray($player, $value),
                 ];

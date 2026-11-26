@@ -226,6 +226,10 @@
             return name ? label + " " + name : label;
         }
 
+        if (item.type === "biological_archive") {
+            return inventoryItemTypeLabel(item.type, item.name || item.type) + " — " + item.metadata.originPlanetId;
+        }
+
         return item.type
             ? inventoryItemTypeLabel(item.type, item.name || item.type)
             : (item.name || item.id) || "-";
@@ -692,7 +696,7 @@
     function groupInventoryItems(items) {
         const groups = new Map();
         items.forEach((item) => {
-            const key = [item.type || "item", item.name || ""].join("::");
+            const key = [item.type || "item", item.name || "", item.type === "biological_archive" ? item.metadata.originPlanetId : ""].join("::");
             if (!groups.has(key)) {
                 groups.set(key, {
                     "type": item.type || "item",

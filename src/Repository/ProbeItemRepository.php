@@ -13,6 +13,7 @@ final class ProbeItemRepository
 
     public function create(int $probeId, string $type, string $name, float $containerSpace, array $metadata = [], ?int $storageContainerId = null, ?string $uid = null): ProbeItem
     {
+        if ($type === ProbeItem::TYPE_BIOLOGICAL_ARCHIVE) { \VonNeumannGame\Domain\BiologicalArchive::origin($metadata); }
         return (new \VonNeumannGame\Database\StorageTransaction($this->pdo))->run(function () use ($probeId, $type, $name, $containerSpace, $metadata, $storageContainerId, $uid): ProbeItem {
             $this->lockContainers([$storageContainerId]);
             $now = gmdate('c');

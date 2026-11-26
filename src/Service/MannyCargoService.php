@@ -64,6 +64,7 @@ final class MannyCargoService
             'mannyState' => $object->getState(),
         ] : []) + ($object instanceof SectorDriftingItem ? [
             'itemType' => $object->getItemType(),
+            ...($object->getOriginPlanetId() === null ? [] : ['originPlanetId' => $object->getOriginPlanetId()]),
             'quantity' => $object->getQuantity(),
             'containerSpace' => $object->getContainerSpace(),
             'capacityUnit' => $object->getCapacityUnit(),
@@ -188,6 +189,7 @@ final class MannyCargoService
             'quantity' => $quantity,
             'containerSpace' => $containerSpace,
             'capacityUnit' => $target->getCapacityUnit(),
+            ...($target->getOriginPlanetId() === null ? [] : ['originPlanetId' => $target->getOriginPlanetId()]),
         ];
     }
 
@@ -199,7 +201,7 @@ final class MannyCargoService
         }
 
         $this->sectors->changeObjectsAfterCommit($manny->sector, function (SectorContent $sector) use ($reservedItem): void {
-            $this->addDriftingItemToSector($sector, (string) $reservedItem['type'], (string) $reservedItem['name'], (float) $reservedItem['containerSpace'], (int) $reservedItem['quantity']);
+            $this->addDriftingItemToSector($sector, (string) $reservedItem['type'], (string) $reservedItem['name'], (float) $reservedItem['containerSpace'], (int) $reservedItem['quantity'], $reservedItem['originPlanetId'] ?? null);
         });
     }
 
@@ -264,7 +266,7 @@ final class MannyCargoService
 
                 $name = (string) ($item['name'] ?? $this->itemDisplayName($type));
                 $containerSpace = round(max(0.0, (float) ($item['containerSpace'] ?? 0.0)), 4);
-                $drifting = $this->addDriftingItemToSector($sector, $type, $name, $containerSpace, 1);
+                $drifting = $this->addDriftingItemToSector($sector, $type, $name, $containerSpace, 1, $type === ProbeItem::TYPE_BIOLOGICAL_ARCHIVE ? \VonNeumannGame\Domain\BiologicalArchive::origin($item['metadata']) : null);
                 $dropped[] = [
                     'type' => 'drifting_item',
                     'itemType' => $type,
@@ -402,6 +404,8 @@ final class MannyCargoService
                 (string) $reservedItem['name'],
                 (float) $reservedItem['containerSpace'],
                 [
+                    ...($reservedItem['type'] === ProbeItem::TYPE_BIOLOGICAL_ARCHIVE
+                        ? ['originPlanetId' => \VonNeumannGame\Domain\BiologicalArchive::origin($reservedItem)] : []),
                     'source' => 'salvaged_drifting_item',
                     'recoveredByMannyId' => $manny->uid,
                     'recoveredByMannyName' => $manny->name,
@@ -621,7 +625,8 @@ final class MannyCargoService
         }
 
         return [
-            'objectId' => (string) ($reservedItem['objectId'] ?? SectorDriftingItem::objectIdForItemType($type)),
+            'objectId' => (string) $reservedItem['objectId'],
+            ...($type === ProbeItem::TYPE_BIOLOGICAL_ARCHIVE ? ['originPlanetId' => \VonNeumannGame\Domain\BiologicalArchive::origin($reservedItem)] : []),
             'type' => $type,
             'name' => $name,
             'quantity' => $quantity,
@@ -723,10 +728,10 @@ final class MannyCargoService
         $this->mannies->setForgotten($manny, false);
     }
 
-    private function addDriftingItemToSector(SectorContent $sector, string $itemType, string $name, float $containerSpace, int $quantity): SectorDriftingItem
+    private function addDriftingItemToSector(SectorContent $sector, string $itemType, string $name, float $containerSpace, int $quantity, ?string $originPlanetId = null): SectorDriftingItem
     {
         $quantity = max(0, $quantity);
-        $objectId = SectorDriftingItem::objectIdForItemType($itemType);
+        $objectId = SectorDriftingItem::objectIdForItemType($itemType, $originPlanetId);
         $existing = $sector->findObjectById($objectId);
         if ($existing instanceof SectorDriftingItem) {
             $drifting = $existing->withQuantity($existing->getQuantity() + $quantity);
@@ -743,6 +748,7 @@ final class MannyCargoService
             round(max(0.0, $containerSpace), 4),
             ProbeInventory::CAPACITY_UNIT,
             'Inventory items drifting in open space.',
+            originPlanetId: $originPlanetId,
         );
         $sector->addObject($drifting);
 

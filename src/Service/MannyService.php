@@ -1966,7 +1966,7 @@ final class MannyService implements MannyTaskRuntime
         }
 
         $sector = $this->sectors->getOrCreateSector($probe->currentSector);
-        $drifting = $this->addDriftingItemToSector($sector, $item->type, $this->itemDisplayName($item->type, $item->name), $item->containerSpace, 1);
+        $drifting = $this->addDriftingItemToSector($sector, $item->type, $this->itemDisplayName($item->type, $item->name), $item->containerSpace, 1, $item->type === ProbeItem::TYPE_BIOLOGICAL_ARCHIVE ? \VonNeumannGame\Domain\BiologicalArchive::origin($item->metadata) : null);
         $this->sectors->saveSector($sector);
         $this->items->delete($item);
 
@@ -3322,10 +3322,10 @@ final class MannyService implements MannyTaskRuntime
         return array_replace($manny->cargoArray(), ['capacity' => $this->mannyCargoCapacity()]);
     }
 
-    private function addDriftingItemToSector(SectorContent $sector, string $itemType, string $name, float $containerSpace, int $quantity): SectorDriftingItem
+    private function addDriftingItemToSector(SectorContent $sector, string $itemType, string $name, float $containerSpace, int $quantity, ?string $originPlanetId = null): SectorDriftingItem
     {
         $quantity = max(0, $quantity);
-        $objectId = SectorDriftingItem::objectIdForItemType($itemType);
+        $objectId = SectorDriftingItem::objectIdForItemType($itemType, $originPlanetId);
         $existing = $sector->findObjectById($objectId);
         if ($existing instanceof SectorDriftingItem) {
             $drifting = $existing->withQuantity($existing->getQuantity() + $quantity);
@@ -3342,6 +3342,7 @@ final class MannyService implements MannyTaskRuntime
             round(max(0.0, $containerSpace), 4),
             ProbeInventory::CAPACITY_UNIT,
             'Inventory items drifting in open space.',
+            originPlanetId: $originPlanetId,
         );
         $sector->addObject($drifting);
 

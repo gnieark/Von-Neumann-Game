@@ -42,7 +42,7 @@ final class MissionService
     public const ORACLE_COOLDOWN_REPLY = 'We are sorry, but our instruments require 24 hours between successful Oracle requests. Please ask us again later.';
 
     private const FIRST_CONTACT_MISSION_TYPE = 'first_contact.return_to_space_program';
-    private const ORACLE_MISSION_TYPE = 'first_contact.oracle';
+    public const ORACLE_MISSION_TYPE = 'first_contact.oracle';
     private const FIRST_CONTACT_REPLY_STEP_UID = 'decode_prime_signal';
     private const FIRST_CONTACT_WAIT_STEP_UID = 'await_planetary_reply';
     private const FIRST_CONTACT_DELIVER_METALS_STEP_UID = 'deliver_required_metals';
@@ -340,50 +340,54 @@ final class MissionService
 
     public function completeReadyOracleMissions(NeumannProbe $probe): bool
     {
-        foreach ($this->missions->activeForPlayer($probe->playerId) as $mission) {
-            if (
-                $mission->type !== self::ORACLE_MISSION_TYPE
-                || ($mission->metadata['scenario'] ?? null) !== self::SCENARIO_ORACLE
-                || (int) ($mission->metadata['deliveredBiologicalArchives'] ?? 0) < 2
-            ) {
-                continue;
+        return $this->missions->withLockedOracleMissions($probe->playerId, function (array $missions) use ($probe): bool {
+            $completed = false;
+            foreach ($missions as $mission) {
+                if (
+                    $mission->status !== Mission::STATUS_ACTIVE
+                    || $mission->type !== self::ORACLE_MISSION_TYPE
+                    || ($mission->metadata['scenario'] ?? null) !== self::SCENARIO_ORACLE
+                    || (int) ($mission->metadata['deliveredBiologicalArchives'] ?? 0) < 2
+                ) {
+                    continue;
+                }
+
+                $sectorData = is_array($mission->metadata['sector'] ?? null) ? $mission->metadata['sector'] : [];
+                if (!isset($sectorData['x'], $sectorData['y'], $sectorData['z'])) {
+                    continue;
+                }
+                $requestingSector = new SectorCoordinates(
+                    (int) $sectorData['x'],
+                    (int) $sectorData['y'],
+                    (int) $sectorData['z'],
+                );
+                if (!$probe->currentSector->equals($requestingSector)) {
+                    continue;
+                }
+
+                $planetId = (string) ($mission->metadata['planetId'] ?? '');
+                if ($planetId === '') {
+                    continue;
+                }
+                $this->messages?->createForEndpoints(
+                    ProbeMessage::ENDPOINT_PLANET,
+                    $planetId,
+                    is_string($mission->metadata['planetName'] ?? null) ? $mission->metadata['planetName'] : null,
+                    null,
+                    ProbeMessage::ENDPOINT_PROBE,
+                    (string) $probe->id,
+                    null,
+                    $probe->id,
+                    $requestingSector,
+                    self::ORACLE_COMPLETION_MESSAGE,
+                );
+                $this->missions->markCompleted($mission);
+
+                $completed = true;
             }
 
-            $sectorData = is_array($mission->metadata['sector'] ?? null) ? $mission->metadata['sector'] : [];
-            if (!isset($sectorData['x'], $sectorData['y'], $sectorData['z'])) {
-                continue;
-            }
-            $requestingSector = new SectorCoordinates(
-                (int) $sectorData['x'],
-                (int) $sectorData['y'],
-                (int) $sectorData['z'],
-            );
-            if (!$probe->currentSector->equals($requestingSector)) {
-                continue;
-            }
-
-            $planetId = (string) ($mission->metadata['planetId'] ?? '');
-            if ($planetId === '') {
-                continue;
-            }
-            $this->messages?->createForEndpoints(
-                ProbeMessage::ENDPOINT_PLANET,
-                $planetId,
-                is_string($mission->metadata['planetName'] ?? null) ? $mission->metadata['planetName'] : null,
-                null,
-                ProbeMessage::ENDPOINT_PROBE,
-                (string) $probe->id,
-                null,
-                $probe->id,
-                $requestingSector,
-                self::ORACLE_COMPLETION_MESSAGE,
-            );
-            $this->missions->markCompleted($mission);
-
-            return true;
-        }
-
-        return false;
+            return $completed;
+        });
     }
 
     private function progressReturnToSpaceProgramAfterPrimeReply(NeumannProbe $probe, Mission $mission): Mission
@@ -518,10 +522,7 @@ final class MissionService
         return $counter;
     }
 
-    /**
-     * @param array<int, array<string, mixed>> $items
-     * @return array{delivered:int,status:string}|null
-     */
+    /** @return list<array{missionId:?string,originPlanetId:string,delivered:int,status:string}> */
     public function handleOracleBiologicalArchiveDrop(
         NeumannProbe $probe,
         SectorContent $sector,
@@ -529,63 +530,64 @@ final class MissionService
         int $playerId,
         string $containerObjectId,
         array $items,
-    ): ?array {
-        $archiveCount = count(array_filter(
-            $items,
-            static fn(array $item): bool => ($item['type'] ?? null) === ProbeItem::TYPE_BIOLOGICAL_ARCHIVE,
-        ));
-        if ($archiveCount === 0 || $playerId !== $probe->playerId) {
-            return null;
+    ): array {
+        if ($playerId !== $probe->playerId) { return []; }
+        $groups = [];
+        foreach ($items as $item) {
+            if (($item['type'] ?? null) !== ProbeItem::TYPE_BIOLOGICAL_ARCHIVE) { continue; }
+            $origin = \VonNeumannGame\Domain\BiologicalArchive::origin($item['metadata']);
+            $uid = $item['uid'];
+            if (!is_string($uid) || $uid === '') { throw new \RuntimeException('Archive UID is required.'); }
+            $groups[$origin][$uid] = true;
         }
+        if ($groups === []) { return []; }
 
-        $mission = $this->activeOracleMissionForPlayer($playerId);
-        if ($mission === null) {
-            return null;
-        }
-
-        $minimumHabitability = Config::float(
-            $this->gameplayConfig,
-            'intelligentLife.scenarios.oracle.minimumDestinationHabitabilityScore',
-            0.5,
-        );
-        $isDifferentPlanet = $planet->getId() !== (string) ($mission->metadata['planetId'] ?? '');
-        $isHabitableEnough = $planet->getHabitabilityScore() > $minimumHabitability;
-        if (!$isDifferentPlanet || !$isHabitableEnough) {
-            $this->removeIntelligentLifeFromOraclePlanet($mission, $sector);
-            $this->missions->markFailed($mission);
-            $this->alerts?->createMannyReportAlert(
-                $probe->id,
-                $sector->getCoordinates(),
-                $containerObjectId,
-                'Oracle',
-                self::ORACLE_INVALID_DESTINATION_ALERT,
-                'oracle_mission',
-            );
-
-            return ['delivered' => 0, 'status' => Mission::STATUS_FAILED];
-        }
-
-        $delivered = min(2, max(0, (int) ($mission->metadata['deliveredBiologicalArchives'] ?? 0)) + $archiveCount);
-        $metadata = $mission->metadata;
-        $metadata['deliveredBiologicalArchives'] = $delivered;
-        $metadata['destinationPlanetId'] = $planet->getId();
-        $metadata['destinationSector'] = $sector->getCoordinates()->toArray();
-        $mission = $this->missions->updateMetadata($mission, $metadata);
-
-        $message = self::ORACLE_ONE_ARCHIVE_DELIVERED_ALERT;
-        if ($delivered >= 2) {
-            $message = $this->oracleArchivesDeliveredAlert($mission);
-        }
-        $this->alerts?->createMannyReportAlert(
-            $probe->id,
-            $sector->getCoordinates(),
-            $containerObjectId,
-            'Oracle',
-            $message,
-            'oracle_mission',
-        );
-
-        return ['delivered' => $delivered, 'status' => $mission->status];
+        return $this->missions->withLockedOracleMissions($playerId, function (array $missions) use ($groups, $probe, $sector, $planet, $containerObjectId): array {
+            $results = [];
+            foreach ($groups as $origin => $uids) {
+                $matches = array_values(array_filter($missions, static fn(Mission $mission): bool =>
+                    ($mission->metadata['planetId'] ?? null) === (string) $origin
+                    && ($mission->metadata['scenario'] ?? null) === self::SCENARIO_ORACLE));
+                if (count($matches) > 1) { throw new \RuntimeException('Multiple Oracle missions for the same player and planet.'); }
+                $mission = $matches[0] ?? null;
+                $delivered = $mission === null ? 0 : (int) $mission->metadata['deliveredBiologicalArchives'];
+                $message = 'No active Oracle mission matches these archives. No mission progress was credited.';
+                if ($mission !== null && ($mission->status !== Mission::STATUS_ACTIVE || $delivered >= 2)) {
+                    $message = 'This mission no longer needs archives. No additional mission progress was credited.';
+                } elseif ($mission !== null) {
+                    $credited = array_fill_keys($mission->metadata['deliveredArchiveUids'], true);
+                    $newUids = array_diff_key($uids, $credited);
+                    $minimum = Config::float($this->gameplayConfig, 'intelligentLife.scenarios.oracle.minimumDestinationHabitabilityScore', 0.5);
+                    if ($newUids === []) {
+                        $message = 'These archives have already been credited. No additional mission progress was credited.';
+                    } elseif ($planet->getId() === (string) $origin || $planet->getHabitabilityScore() <= $minimum) {
+                        $this->removeIntelligentLifeFromOraclePlanet($mission, $sector);
+                        $mission = $this->missions->markFailed($mission);
+                        $message = self::ORACLE_INVALID_DESTINATION_ALERT;
+                    } else {
+                        $metadata = $mission->metadata;
+                        foreach ($newUids as $uid => $_) {
+                            if ($delivered >= 2) { break; }
+                            $credited[$uid] = true;
+                            $delivered++;
+                        }
+                        $metadata['deliveredArchiveUids'] = array_keys($credited);
+                        $metadata['deliveredBiologicalArchives'] = $delivered;
+                        $metadata['destinationPlanetId'] = $planet->getId();
+                        $metadata['destinationSector'] = $sector->getCoordinates()->toArray();
+                        $mission = $this->missions->updateMetadata($mission, $metadata);
+                        $message = $delivered >= 2 ? $this->oracleArchivesDeliveredAlert($mission) : self::ORACLE_ONE_ARCHIVE_DELIVERED_ALERT;
+                    }
+                }
+                $this->alerts?->createMannyReportAlert(
+                    $probe->id, $sector->getCoordinates(), $containerObjectId, 'Oracle',
+                    sprintf('Archives from planet %s (%d/2). %s', $origin, $delivered, $message), 'oracle_mission',
+                );
+                $results[] = ['missionId' => $mission?->uid, 'originPlanetId' => (string) $origin,
+                    'delivered' => $delivered, 'status' => $mission?->status ?? 'unmatched'];
+            }
+            return $results;
+        });
     }
 
     private function removeIntelligentLifeFromOraclePlanet(Mission $mission, SectorContent $dropSector): void
@@ -617,20 +619,6 @@ final class MissionService
         if ($sector->replaceObject(Planet::fromArray($planetData)) && !$sameSector) {
             $this->sectors->saveSector($sector);
         }
-    }
-
-    private function activeOracleMissionForPlayer(int $playerId): ?Mission
-    {
-        foreach ($this->missions->activeForPlayer($playerId) as $mission) {
-            if (
-                $mission->type === self::ORACLE_MISSION_TYPE
-                && ($mission->metadata['scenario'] ?? null) === self::SCENARIO_ORACLE
-            ) {
-                return $mission;
-            }
-        }
-
-        return null;
     }
 
     private function oracleArchivesDeliveredAlert(Mission $mission): string
@@ -1252,7 +1240,7 @@ final class MissionService
             $sector,
             self::ORACLE_INITIAL_MESSAGE,
         );
-        $this->createOracleBiologicalArchives($probe, $sector, $movementId);
+        $this->createOracleBiologicalArchives($probe, $sector, $planet, $movementId);
 
         return $this->startMission(
             $probe,
@@ -1266,6 +1254,8 @@ final class MissionService
                 'planetName' => $planetName,
                 'sector' => $sector->toArray(),
                 'initialMessage' => self::ORACLE_INITIAL_MESSAGE,
+                'deliveredBiologicalArchives' => 0,
+                'deliveredArchiveUids' => [],
             ],
             [
                 'type' => 'intelligent_life_first_contact',
@@ -1278,13 +1268,13 @@ final class MissionService
         );
     }
 
-    private function createOracleBiologicalArchives(NeumannProbe $probe, SectorCoordinates $sector, ?int $movementId): void
+    private function createOracleBiologicalArchives(NeumannProbe $probe, SectorCoordinates $sector, Planet $planet, ?int $movementId): void
     {
         if ($this->sectors === null) {
             return;
         }
 
-        $objectId = SectorDriftingItem::objectIdForItemType(ProbeItem::TYPE_BIOLOGICAL_ARCHIVE);
+        $objectId = SectorDriftingItem::objectIdForItemType(ProbeItem::TYPE_BIOLOGICAL_ARCHIVE, $planet->getId());
         $sectorContent = $this->sectors->getOrCreateSector($sector);
         $existing = $sectorContent->findObjectById($objectId);
         if (!$existing instanceof SectorDriftingItem) {
@@ -1295,6 +1285,7 @@ final class MissionService
                 2,
                 Manny::CONTAINER_SPACE,
                 description: 'Genetic material intended to reconstruct an entire biosphere.',
+                originPlanetId: $planet->getId(),
             ));
             $this->sectors->saveSector($sectorContent);
         }

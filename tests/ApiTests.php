@@ -4852,7 +4852,7 @@ $test->assertEquals(404, $missingDefaultProbe->status, 'PATCH /api/probe/{probeI
 
 $apiVersion = $kernel->handle('GET', '/api/version');
 $test->assertEquals(200, $apiVersion->status, 'GET /api/version is public');
-$test->assertEquals(155, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
+$test->assertEquals(156, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
 $test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiDocument['info']['version'] ?? null, 'main OpenAPI version matches the public API version');
 $test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiOthersDocument['info']['version'] ?? null, 'Others OpenAPI version matches the public API version');
 $test->assertEquals(['active', 'inactive'], $openApiDocument['components']['schemas']['MannyProbeInspectionReport']['properties']['activityStatus']['enum'] ?? null, 'inspection report contract exposes only binary owner activity');
@@ -8261,7 +8261,7 @@ if ($oracleProbe !== null) {
     $oracleMessages = $messages->receivedByProbe($oracleProbe->id);
     $test->assertEquals(MissionService::ORACLE_INITIAL_MESSAGE, $oracleMessages[0]->body ?? null, 'Oracle planet directly sends the translated initial message');
     $test->assertEquals(ProbeMessage::ENDPOINT_PLANET, $oracleMessages[0]->senderType ?? null, 'Oracle initial message comes from the planet');
-    $oracleArchives = $sectorService->getOrCreateSector($oracleSector)->findObjectById(SectorDriftingItem::objectIdForItemType(ProbeItem::TYPE_BIOLOGICAL_ARCHIVE));
+    $oracleArchives = $sectorService->getOrCreateSector($oracleSector)->findObjectById(SectorDriftingItem::objectIdForItemType(ProbeItem::TYPE_BIOLOGICAL_ARCHIVE, $oraclePlanet->getId()));
     $test->assert($oracleArchives instanceof SectorDriftingItem, 'Oracle contact places biological archives in open-space drift');
     $test->assertEquals(2, $oracleArchives instanceof SectorDriftingItem ? $oracleArchives->getQuantity() : null, 'Oracle contact places two biological archives');
     $test->assertEquals(0.05, $oracleArchives instanceof SectorDriftingItem ? $oracleArchives->getContainerSpace() : null, 'each biological archive occupies the same ECE volume as a Manny');
@@ -8273,7 +8273,7 @@ if ($oracleProbe !== null) {
     $sameOracleMission = $oracleMissionService->startIntelligentLifeScenario($oracleProbe, $oracleSector, $oraclePlanet);
     $test->assertEquals($oracleMission?->uid, $sameOracleMission?->uid, 'Oracle scenario initialization is idempotent');
     $test->assertEquals(1, $messages->countReceivedByProbe($oracleProbe->id), 'Oracle initial message is sent only once');
-    $test->assertEquals(2, $sectorService->getOrCreateSector($oracleSector)->findObjectById(SectorDriftingItem::objectIdForItemType(ProbeItem::TYPE_BIOLOGICAL_ARCHIVE))?->getQuantity(), 'Oracle initialization does not duplicate biological archives');
+    $test->assertEquals(2, $sectorService->getOrCreateSector($oracleSector)->findObjectById(SectorDriftingItem::objectIdForItemType(ProbeItem::TYPE_BIOLOGICAL_ARCHIVE, $oraclePlanet->getId()))?->getQuantity(), 'Oracle initialization does not duplicate biological archives');
     $test->assertEquals(1, count($damageWarnings->findByProbeId($oracleProbe->id)), 'Oracle initialization does not duplicate its archive alert');
 
     $oracleDestinationSector = $oracleSector->add(2, 0, 0);
@@ -8286,7 +8286,7 @@ if ($oracleProbe !== null) {
         'type' => ProbeItem::TYPE_BIOLOGICAL_ARCHIVE,
         'name' => ProbeItem::BIOLOGICAL_ARCHIVE_NAME,
         'containerSpace' => 0.05,
-        'metadata' => [],
+        'metadata' => ['originPlanetId' => $oraclePlanet->getId()],
     ];
     $firstOracleDrop = $oracleMissionService->handleOracleBiologicalArchiveDrop(
         $oracleSecondProbe,
@@ -8296,11 +8296,11 @@ if ($oracleProbe !== null) {
         'oracle-drop-one',
         [$archiveItem],
     );
-    $test->assertEquals(1, $firstOracleDrop['delivered'] ?? null, 'Oracle counts a biological archive dropped by another probe owned by the mission player');
+    $test->assertEquals(1, $firstOracleDrop[0]['delivered'] ?? null, 'Oracle counts a biological archive dropped by another probe owned by the mission player');
     $oracleMissionAfterFirstDrop = $missions->findByUidForPlayer($oraclePlayer->id, (string) $oracleMission?->uid);
     $test->assertEquals(1, $oracleMissionAfterFirstDrop?->metadata['deliveredBiologicalArchives'] ?? null, 'Oracle archive delivery count is persisted on the player mission');
     $oracleSecondProbeAlerts = $damageWarnings->findByProbeId($oracleSecondProbe->id);
-    $test->assertEquals(MissionService::ORACLE_ONE_ARCHIVE_DELIVERED_ALERT, $oracleSecondProbeAlerts[0]->message ?? null, 'first Oracle archive delivery asks for the second archive');
+    $test->assertEquals(true, str_contains($oracleSecondProbeAlerts[0]->message ?? '', MissionService::ORACLE_ONE_ARCHIVE_DELIVERED_ALERT), 'first Oracle archive delivery asks for the second archive');
     $test->assert(!$oracleMissionService->completeReadyOracleMissions($oracleSecondProbe), 'Oracle cannot complete before both archives are delivered');
 
     $secondOracleDrop = $oracleMissionService->handleOracleBiologicalArchiveDrop(
@@ -8311,7 +8311,7 @@ if ($oracleProbe !== null) {
         'oracle-drop-two',
         [array_merge($archiveItem, ['uid' => 'oracle-archive-two'])],
     );
-    $test->assertEquals(2, $secondOracleDrop['delivered'] ?? null, 'Oracle counts both biological archives across separate container drops');
+    $test->assertEquals(2, $secondOracleDrop[0]['delivered'] ?? null, 'Oracle counts both biological archives across separate container drops');
     $oracleMissionAfterSecondDrop = $missions->findByUidForPlayer($oraclePlayer->id, (string) $oracleMission?->uid);
     $test->assertEquals(2, $oracleMissionAfterSecondDrop?->metadata['deliveredBiologicalArchives'] ?? null, 'Oracle persists completion-like delivery progress at player level');
     $oracleSecondProbeAlerts = $damageWarnings->findByProbeId($oracleSecondProbe->id);
@@ -8325,6 +8325,8 @@ if ($oracleProbe !== null) {
     );
     $test->assertEquals(Mission::STATUS_ACTIVE, $oracleMissionAfterSecondDrop?->status, 'Oracle remains active while suggesting a return to the requesting planet');
     $test->assert(!$oracleMissionService->completeReadyOracleMissions($oracleSecondProbe), 'Oracle remains active while the player probe is outside the requesting sector');
+
+    require __DIR__ . '/Support/OracleArchiveProvenanceTests.php';
 
     $oracleSecondProbe->currentSector = $oracleSector;
     $test->assert($oracleMissionService->completeReadyOracleMissions($oracleSecondProbe), 'returning any player-owned probe to the requesting sector completes Oracle');
@@ -8431,6 +8433,7 @@ if ($failedOracleProbe !== null) {
         [[
             'uid' => 'failed-oracle-archive',
             'type' => ProbeItem::TYPE_BIOLOGICAL_ARCHIVE,
+            'metadata' => ['originPlanetId' => $failedOraclePlanet->getId()],
         ]],
     );
     $sectorService->saveSector($failedOracleDropSector);
@@ -8442,7 +8445,7 @@ if ($failedOracleProbe !== null) {
         'failed Oracle mission turns its requesting inhabited planet into an uninhabited planet',
     );
     $failedOracleAlerts = $damageWarnings->findByProbeId($failedOracleProbe->id);
-    $test->assertEquals(MissionService::ORACLE_INVALID_DESTINATION_ALERT, $failedOracleAlerts[0]->message ?? null, 'invalid Oracle destination creates a mission-failure alert');
+    $test->assertEquals(true, str_contains($failedOracleAlerts[0]->message ?? '', MissionService::ORACLE_INVALID_DESTINATION_ALERT), 'invalid Oracle destination creates a mission-failure alert');
 }
 
 $intelligentLifePlayer = $auth->registerPlayerWithPassword('life-alert', 'secret', 'Life Alert', 'Life probe');

@@ -8,9 +8,11 @@ use VonNeumannGame\Domain\ProbeInventory;
 
 final class SectorDriftingItem extends UniverseObject
 {
-    public static function objectIdForItemType(string $itemType): string
+    public static function objectIdForItemType(string $itemType, ?string $originPlanetId = null): string
     {
-        return 'drifting-item-' . preg_replace('/[^a-z0-9_]+/', '-', strtolower($itemType));
+        return 'drifting-item-' . preg_replace('/[^a-z0-9_]+/', '-', strtolower($itemType))
+            . ($itemType === \VonNeumannGame\Domain\ProbeItem::TYPE_BIOLOGICAL_ARCHIVE
+                ? '-' . hash('sha256', \VonNeumannGame\Domain\BiologicalArchive::origin(['originPlanetId' => $originPlanetId])) : '');
     }
 
     public function __construct(
@@ -22,8 +24,17 @@ final class SectorDriftingItem extends UniverseObject
         private readonly string $capacityUnit = ProbeInventory::CAPACITY_UNIT,
         ?string $description = null,
         array $waypointBookmarks = [],
+        private readonly ?string $originPlanetId = null,
     ) {
+        if ($itemType === \VonNeumannGame\Domain\ProbeItem::TYPE_BIOLOGICAL_ARCHIVE) {
+            \VonNeumannGame\Domain\BiologicalArchive::origin(['originPlanetId' => $originPlanetId]);
+        }
         parent::__construct($id, $name, UniverseObjectType::DriftingItem, 0.0, 0.0, $description, $waypointBookmarks);
+    }
+
+    public function getOriginPlanetId(): ?string
+    {
+        return $this->originPlanetId;
     }
 
     public function getItemType(): string
@@ -57,6 +68,7 @@ final class SectorDriftingItem extends UniverseObject
             $this->capacityUnit,
             $this->getDescription(),
             $this->getWaypointBookmarks(),
+            $this->originPlanetId,
         );
     }
 
@@ -67,7 +79,7 @@ final class SectorDriftingItem extends UniverseObject
             'quantity' => $this->quantity,
             'containerSpace' => $this->containerSpace,
             'capacityUnit' => $this->capacityUnit,
-        ];
+        ] + ($this->originPlanetId === null ? [] : ['originPlanetId' => $this->originPlanetId]);
     }
 
     public static function fromArray(array $data): self
@@ -81,6 +93,7 @@ final class SectorDriftingItem extends UniverseObject
             (string) ($data['capacityUnit'] ?? ProbeInventory::CAPACITY_UNIT),
             $data['description'] ?? null,
             is_array($data['waypointBookmarks'] ?? null) ? $data['waypointBookmarks'] : [],
+            $data['originPlanetId'] ?? null,
         );
     }
 }

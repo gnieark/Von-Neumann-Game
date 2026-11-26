@@ -12,6 +12,17 @@ final class MissionRepository
 {
     public function __construct(private readonly PDO $pdo) {}
 
+    /** Serialize delivery and completion across all of a player's probes. */
+    public function withLockedOracleMissions(int $playerId, callable $operation): mixed
+    {
+        return (new \VonNeumannGame\Database\StorageTransaction($this->pdo))->run(function () use ($playerId, $operation): mixed {
+            $suffix = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+            $stmt = $this->pdo->prepare("SELECT * FROM probe_missions WHERE player_id=? AND type='first_contact.oracle' ORDER BY id" . $suffix);
+            $stmt->execute([$playerId]);
+            return $operation(array_map(fn(array $row): Mission => $this->hydrateMission($row, true), $stmt->fetchAll()));
+        });
+    }
+
     /**
      * @return array<Mission>
      */
