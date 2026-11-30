@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from scripts.others_control.defense_etoile.http_api import HttpOthersApi
-from scripts.others_control.defense_etoile.spectator import SpectatorEvent, SpectatorJournal
+from others_control.game_api.http_api import HttpOthersApi
+from others_control.observability.spectator import SpectatorEvent, SpectatorJournal
 
 
 def ship(identifier='mother', fleet='fleet_a', kind='mothership', **fields):
@@ -250,7 +252,7 @@ class SpectatorTests(unittest.TestCase):
 
     def test_http_hooks_log_only_accepted_commands_and_use_batch_route(self):
         journal = self.journal()
-        api = HttpOthersApi('https://game.test', 'secret', 10, spectator=journal)
+        api = HttpOthersApi('https://game.test', 'secret', 10, observer=journal)
         with patch.object(api, '_request') as request:
             request.return_value = {'fleet': {'id': 'fleet_a', 'ships': [ship(), ship('guard', kind='standard')]}}
             api.get_fleet('fleet_a')

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from scripts.others_control.defense_etoile.controller import DefenseEtoileAttente
-from scripts.others_control.defense_etoile.geometry import NEIGHBOR_OFFSETS, add_coordinates
+from others_control.strategies.defense_etoile.controller import DefenseEtoileAttente
+from others_control.game_api.geometry import NEIGHBOR_OFFSETS, add_coordinates
 from scripts.others_control.tests.support import (
     FakeApi,
     detailed_scan,

@@ -1,0 +1,5 @@
+# Les chemins relatifs sont résolus depuis le dossier de ce fichier.
+base_url = "http://127.0.0.1:8000"
+api_token_file = "api-token"
+logistics_state_dir = "/var/lib/others-control/logistics"
+journal_dir = "/var/lib/others-control/spectator"

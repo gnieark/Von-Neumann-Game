@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 from typing import Any
 
-from scripts.others_control.defense_etoile.errors import ApiRequestError
-from scripts.others_control.defense_etoile.models import Coordinates
+from others_control.game_api.errors import ApiRequestError
+from others_control.strategies.defense_etoile.models import Coordinates
 
 
 def sector(coordinates: Coordinates) -> dict[str, Any]:

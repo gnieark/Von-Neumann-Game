@@ -1,0 +1,13 @@
+"""Contrat minimal d'une stratégie exécutée par le worker."""
+
+from typing import Protocol
+
+
+class CycleSchedule(Protocol):
+    def sleep_seconds(self, idle_refresh_seconds: float) -> float: ...
+
+
+class ControlStrategy(Protocol):
+    def log_fleet_summary(self) -> None: ...
+    def run_cycle(self) -> CycleSchedule: ...
+    def run_activity_cycle(self) -> CycleSchedule: ...

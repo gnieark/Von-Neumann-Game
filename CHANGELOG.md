@@ -2,9 +2,21 @@
 
 Toutes les modifications notables de Von Neumann Game seront documentées ici, avec une attention particulière aux changements qui peuvent impacter les frontends et les intégrations API.
 
+## 2026-11-30
+
+### Changed
+
+- Others control, phase 2 : registre SQLite local déclaré dans `SchemaInitializer`, initialisation explicite, admission atomique et idempotente, tokens chiffrés, superviseur avec capacité bornée et un verrou par flotte. Budget HTTP partagé par token, attentes interruptibles, arrêt/jonction des processus et reprise des cycles propres. Journal durable des commandes et points de reprise tactiques (interceptions, lasers, retraites et maintien au dépôt) ; une commande incertaine ou un cycle interrompu après mutation bloque la flotte sans réémission automatique. Les commandes locales utilisent les mêmes réservations. Administration par `others-control` ; acheminement initial, API HTTP et déploiement Ansible restent aux phases suivantes. Aucun changement de l'API du jeu ni transformation automatique des états existants.
+
+- Others control, phase 1 : paquet Python installable avec commandes `others-control-defense`, `others-control-check` et `others-control-build-depot`. Client API commun, observateur de journal injecté et boucle de worker séparée des tactiques défense étoile ; anciens points d'entrée supprimés. Configuration TOML commune avec token dans un fichier séparé et chemins persistants indépendants de l'installation ; conversion explicite par `scripts/others_control/migrations/migrate-config.py`, en simulation par défaut. Formats des états de flottes et contrat API du jeu inchangés. Le dossier `role-ansible/` documente le futur déploiement Debian 13 ; serveur HTTP, superviseur et rôle exécutable restent aux phases suivantes.
+
 ## 2026-11-26
 
 ### Fixed
+
+- Alertes Oracle historiques de Chris : migration ciblée `scripts/one-shot-scripts/correct-chris-oracle-alerts.php` des coordonnées de retour à partir des provenances des archives déposées. Le dépôt mélangé indique ses deux origines et une archive par mission. Simulation par défaut, sauvegarde obligatoire à l’application, autres champs des alertes conservés.
+
+- Migration des archives : option explicite `--assign-nearest` pour attribuer aux objets et amas anciens non résolus la planète Oracle plausible la plus proche. Les traces historiques gardent la priorité ; les choix approximatifs, distances et égalités sont consignés dans le rapport. Les Oracles acquis sont préservés. Aucun changement du contrat API.
 
 - API **v156** : les archives biologiques conservent leur planète d’origine (`originPlanetId`) et chaque livraison crédite uniquement la mission Oracle correspondante du joueur. Les conteneurs mélangés sont répartis par civilisation, les livraisons répétées ne doublent plus les crédits et une mission attendant le retour n’absorbe plus les autres archives. Deux destinations admissibles restent possibles. Les retours concurrents ne déclenchent qu’une activation ; `archiveDeliveryState` distingue collecte, retour attendu et états terminaux. L’inventaire Web sépare les origines et les secteurs de destination des missions sont exposés relativement au joueur. Migration explicite SQL/JSON `scripts/one-shot-scripts/migrate-archive-provenance.php`, simulation par défaut, ambiguïtés bloquantes, sauvegarde/restauration sous maintenance et conservation des Oracles acquis. Procédure : `docs/oracle-archive-provenance.md`. Les deux contrats OpenAPI partagent la version 156.
 

@@ -67,6 +67,14 @@ $blockedRefused = false;
 try { (new ArchiveProvenanceMigration($pdo, $universe))->apply($blocked); } catch (RuntimeException) { $blockedRefused = true; }
 $assert($blockedRefused, 'apply rejects an unresolved plan');
 $key = substr($legacyPath, strlen($universe) + 1) . '#drifting-item-biological_archive';
+$nearest = (new ArchiveProvenanceMigration($pdo, $universe, assignNearest: true))->plan();
+$assert($nearest['issues'] === [] && count($nearest['approximations']) === 4, 'nearest attribution explicitly resolves inventories and drifting pile');
+$assert($nearest['assignments']['onboard'] === $origin->getId() && $nearest['assignments']['legacy-a'] === $origin->getId(), 'nearest known Oracle origin is selected, with stable mission-ID tie breaking');
+$assert(count($nearest['approximations'][1]['equallyNearOrigins']) === 2, 'equally near alternatives are recorded for review');
+$assert($nearest['approximations'][3]['distance'] === 0 && $nearest['approximations'][3]['quantity'] === 2, 'pile report includes quantity and distance to its assigned origin');
+$assert($pdo->query("SELECT audit_metadata_json FROM probe_items WHERE uid='onboard'")->fetchColumn() === '{}', 'approximation planning leaves source data untouched');
+$explicit = (new ArchiveProvenanceMigration($pdo, $universe, ['items' => ['onboard' => 'explicit-world']], assignNearest: true))->plan();
+$assert($explicit['assignments']['onboard'] === 'explicit-world', 'explicit assignments take precedence over nearest approximation');
 $assignments = ['items' => ['legacy-a' => $origin->getId(), 'legacy-b' => $origin->getId(), 'onboard' => $origin->getId()], 'drifting' => [$key => $origin->getId()]];
 $migration = new ArchiveProvenanceMigration($pdo, $universe, $assignments);
 $plan = $migration->plan();
@@ -80,6 +88,8 @@ $assert($retained->status === Mission::STATUS_COMPLETED && $retained->completedA
 $assert($files->load($originSector)->findObjectById(SectorDriftingItem::objectIdForItemType(ProbeItem::TYPE_BIOLOGICAL_ARCHIVE, $origin->getId()))?->getOriginPlanetId() === $origin->getId(), 'migrated sector is readable by canonical runtime');
 $again = $migration->plan();
 $assert($again['issues'] === [] && $again['sql'] === [] && $again['files'] === [], 'migration is idempotent');
+$canonical = (new ArchiveProvenanceMigration($pdo, $universe, assignNearest: true))->plan();
+$assert($canonical['sql'] === [] && $canonical['files'] === [] && $canonical['approximations'] === [], 'nearest option never reassigns canonical origins');
 
 // A changed SQL row is detected and rolls back preceding updates.
 $conflictPlan = $plan;
@@ -108,6 +118,16 @@ $metadata = ['source' => 'salvaged_drifting_item', 'recoveredByMannyId' => $mann
 $pdo->prepare('UPDATE probe_items SET audit_metadata_json=? WHERE uid=?')->execute([json_encode($metadata), 'onboard']);
 $inferred = (new ArchiveProvenanceMigration($pdo, $universe))->plan();
 $assert($inferred['issues'] === [] && count($inferred['inferences']) === 1 && $inferred['assignments']['onboard'] === $origin->getId(), 'dated first contact and movement history reconstruct a unique origin');
+$preferred = (new ArchiveProvenanceMigration($pdo, $universe, assignNearest: true))->plan();
+$assert(count($preferred['inferences']) === 1 && $preferred['approximations'] === [], 'historical reconstruction takes precedence over approximation');
+$otherProbe = (new NeumannProbeRepository($pdo))->createForPlayer($player->id, 'Transferred carrier', new SectorCoordinates(100, 100, 0));
+$pdo->prepare('UPDATE probe_items SET probe_id=? WHERE uid=?')->execute([$otherProbe->id, 'onboard']);
+$transferred = (new ArchiveProvenanceMigration($pdo, $universe, assignNearest: true))->plan();
+$assert($transferred['issues'] === [] && $transferred['assignments']['onboard'] === $origin->getId()
+    && $transferred['approximations'][0]['reference']['movementId'] === $movement->id, 'transferred archive uses collector history before current carrier location');
+$pdo->prepare("UPDATE probe_missions SET created_at='2099-01-01T00:00:00+00:00' WHERE id=?")->execute([$actualMission->id]);
+$future = (new ArchiveProvenanceMigration($pdo, $universe, assignNearest: true))->plan();
+$assert(!isset($future['assignments']['onboard']) && $future['issues'] !== [], 'no plausible origin before recovery remains unresolved instead of inventing a future source');
 $pdo->prepare("INSERT INTO scheduled_events(type,entity_type,entity_id,run_at,status,payload_json,created_at,updated_at) VALUES ('manny.task','manny',? ,?,'pending',?, ?,?)")->execute([$manny->id, $at, '{"reservedItem":{"type":"biological_archive"}}', $at, $at]);
 $assert((new ArchiveProvenanceMigration($pdo, $universe))->plan()['issues'] !== [], 'unsettled archive cargo prevents migration');
 echo "Archive provenance migration tests passed.\n";

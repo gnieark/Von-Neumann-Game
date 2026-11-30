@@ -19,6 +19,24 @@ final class SchemaInitializer
         }
     }
 
+    /**
+     * Canonical schema of the separate Python manager database (SQLite only).
+     * Never installed in the game database by initialize(). The packaged SQL is
+     * also consumed by the explicit Python initializer, without PHP on the VM.
+     */
+    public function othersControlStatements(): array
+    {
+        if ($this->driver !== 'sqlite') {
+            throw new \LogicException('The Others control registry requires SQLite.');
+        }
+        $path = dirname(__DIR__, 2) . '/scripts/others_control/others_control/manager/schema.sql';
+        $sql = file_get_contents($path);
+        if ($sql === false) {
+            throw new \RuntimeException('Others control schema unavailable.');
+        }
+        return array_values(array_filter(array_map('trim', explode(';', $sql))));
+    }
+
     /** Also used by the explicit migration; never ALTER an existing database at runtime. */
     public function schedulerConflictColumns(): array
     {

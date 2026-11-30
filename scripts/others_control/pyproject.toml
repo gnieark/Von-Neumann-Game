@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "von-neumann-others-control"
+version = "0.2.0"
+description = "Contrôleurs de flottes Others pour Von Neumann Game"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["cryptography>=43"]
+
+[project.scripts]
+others-control = "others_control.cli.manager:main"
+others-control-defense = "others_control.cli.defense:main"
+others-control-check = "others_control.cli.connection:main"
+others-control-build-depot = "others_control.cli.build_depot:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["others_control*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+"others_control.manager" = ["schema.sql"]

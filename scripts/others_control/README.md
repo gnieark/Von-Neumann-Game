@@ -1,59 +1,230 @@
-# Others controls
+# Others control
 
-Collection de scripts Python contenant les réflexes des Others.
+Paquet Python de pilotage des flottes Others. Les phases 1 et 2 fournissent le
+client du jeu, la défense étoile, le registre SQLite, les points de reprise et le
+superviseur de plusieurs flottes. L'administration est actuellement locale :
+le serveur REST et le rôle Ansible exécutable viennent en phase 4.
 
-Copiez `config.example.json` vers `config.json`, puis renseignez l'URL de base et
-le token API. Pour vérifier la connexion et les accès en lecture :
+La phase 2 accepte `defense_etoile` lorsque le vaisseau mère est déjà dans le
+secteur initial demandé. Une autre destination donne l'état `blocked` avec
+`target_installation_not_implemented`, sans ordre de déplacement : l'acheminement
+initial appartient à la phase 3. Une fois la défense démarrée, ses déménagements
+autonomes restent permis et ne sont pas annulés lors d'une reprise.
+
+## Installation et configuration
+
+Python 3.11 minimum ; la VM cible de déploiement est **Debian 13**. Depuis la racine
+du dépôt, après installation des paquets système `python3` et `python3-venv` :
 
 ```console
-python3 scripts/others_control/test_connection.py
+python3 -m venv scripts/others_control/.venv
+scripts/others_control/.venv/bin/python -m pip install ./scripts/others_control
+. scripts/others_control/.venv/bin/activate
 ```
+
+Les commandes installées fonctionnent depuis n'importe quel répertoire. Pour le
+développement, `pip install -e ./scripts/others_control` permet une installation
+éditable. La construction du paquet utilise setuptools ; `cryptography` fournit le
+chiffrement authentifié des clés Others dans le registre. La distribution exclut les configurations
+locales, les secrets et les états des flottes.
+
+Copiez `config.example.toml` vers votre fichier de configuration. Renseignez l'URL
+du jeu, le chemin du fichier contenant le token et deux répertoires persistants
+accessibles en écriture. Le token est lu depuis `api_token_file`, jamais depuis un
+argument de commande. Protégez ce fichier avec des permissions `0600`. Les chemins
+relatifs du TOML sont résolus depuis son dossier, indépendamment du répertoire de
+lancement. Le chemin de configuration par défaut est `/etc/others-control/config.toml` ;
+les exemples ci-dessous utilisent explicitement une configuration locale.
+
+Après l'initialisation du registre décrite ci-dessous, vérifiez l'accès au jeu :
+
+```console
+others-control-check --config scripts/others_control/config.toml --manager-config scripts/others_control/manager.toml
+```
+
+Les propriétés TOML acceptées sont `base_url`, `api_token_file`,
+`logistics_state_dir` et `journal_dir`. Les deux premières sont obligatoires.
+Les répertoires par défaut sont `/var/lib/others-control/logistics` et
+`/var/lib/others-control/spectator`. Les options de la commande de défense
+`--logistics-state-dir` et `--journal-dir` permettent de les remplacer.
+
+### Registre et superviseur — phase 2
+
+Copiez aussi `manager.example.toml` vers `manager.toml` et adaptez ses chemins.
+Une installation utilise **un registre et un fichier de configuration de gestionnaire
+pour une seule instance du jeu**. Tous les processus doivent utiliser ce même
+registre, ses verrous et ses répertoires d'état. SQLite reste sur un disque local.
+Le fichier du gestionnaire ne contient aucun token de jeu ; les directives portent
+leur propre clé. Le registre conserve seulement sa version chiffrée.
+
+Initialisation explicite, depuis l'environnement Python installé :
+
+```console
+others-control --config scripts/others_control/manager.toml keygen
+others-control --config scripts/others_control/manager.toml init
+```
+
+`keygen` crée une clé locale avec permissions `0600`, sans écraser un fichier.
+Conservez cette clé séparément du registre et sauvegardez-la : sa perte empêche
+la reprise des directives. `init` crée un registre neuf et refuse tout fichier
+existant. L'ouverture normale ne crée ni ne transforme une base. Le SQL canonique
+est embarqué dans le paquet et déclaré par `SchemaInitializer::othersControlStatements()` ;
+il n'est jamais exécuté dans la base du jeu. Aucun PHP n'est requis sur la VM Python.
+
+Pour reprendre les JSON de flottes de la phase 1, configurez `logistics_dir` et
+`journal_dir` avec leurs chemins existants. Les formats de ces fichiers restent
+inchangés. Les nouveaux états tactiques sont conservés dans le registre, par flotte,
+à partir du premier cycle du gestionnaire ; les décisions anciennes qui n'étaient
+qu'en mémoire ne peuvent pas être reconstituées rétroactivement.
+
+Exemple de directive JSON (fichier protégé, ou entrée standard) :
+
+```json
+{
+  "apiKey": "<cle-others>",
+  "fleetId": "fleet_0123456789abcdefabcd",
+  "type": "defense_etoile",
+  "targetSector": {
+    "frame": "owner_home",
+    "relative": {"x": 0, "y": 0, "z": 0}
+  }
+}
+```
+
+```console
+others-control --config scripts/others_control/manager.toml submit --file /chemin/prive/directive.json --idempotency-key mission-123-defense
+others-control --config scripts/others_control/manager.toml supervise
+```
+
+La première commande renvoie l'identifiant et l'état durable de la directive sans
+restituer la clé. Un renvoi identique retrouve la même directive, même après sa fin.
+Une clé d'idempotence réutilisée avec un autre contenu est refusée. Deux demandes
+pour la même flotte sont en conflit, même avec deux tokens différents.
+
+Commandes de suivi, depuis un autre terminal :
+
+```console
+others-control --config scripts/others_control/manager.toml list --limit 100 --offset 0
+others-control --config scripts/others_control/manager.toml show directive_IDENTIFIANT
+others-control --config scripts/others_control/manager.toml stop directive_IDENTIFIANT
+```
+
+Le superviseur lance jusqu'à `max_active_fleets` processus en parallèle. Au-delà,
+les directives restent en file ; `max_queued` borne cette file. Une défense peut
+occuper sa place sans limite de durée. Une erreur temporaire utilise `retry_wait` ;
+les dates de heartbeat, de progression et de prochain essai permettent de distinguer
+un processus vivant d'une flotte qui progresse.
+
+Un seul superviseur peut détenir son verrou. Chaque worker conserve le verrou de
+sa flotte ; un heartbeat expiré ne lève jamais ce verrou. Les workers orphelins encore
+actifs comptent dans la capacité et arrêtent leurs appels lorsqu'ils constatent la
+perte de leur parent. SIGTERM/SIGINT arrête le superviseur et ses enfants ; après
+`stop_grace`, les enfants bloqués sont tués et joints avant toute libération de flotte.
+Le futur service systemd devra aussi utiliser `KillMode=control-group`.
+
+Pour un diagnostic d'un cycle, avec le superviseur arrêté :
+
+```console
+others-control --config scripts/others_control/manager.toml run-once directive_IDENTIFIANT
+```
+
+Un cycle terminé passe cette directive en `stopped`. `others-control-defense`
+reste une commande de lancement locale : elle dépose une directive visant le secteur
+courant, puis utilise le même superviseur. Elle ne contourne plus les réservations.
+Les trois commandes locales acceptent `--manager-config` (défaut :
+`/etc/others-control/manager.toml`). Leur configuration de connexion doit désigner le
+même serveur et les mêmes chemins d'état que celle du gestionnaire ; un écart est refusé.
+La construction ponctuelle d'un dépôt réserve également la flotte et journalise son ordre.
+
+### Garanties et limites de reprise
+
+Chaque mutation de jeu est journalisée avant envoi avec son corps et sa clé
+d'idempotence ; la réponse est conservée dès réception. Les points de reprise
+conservent les observations et retraites des sentinelles, les interceptions déjà
+engagées, les lasers, le maintien au dépôt et les échéances de moisson.
+Au redémarrage, la flotte et ses actions sont relues avant les décisions suivantes.
+Les attentes HTTP, de quota et de reprise sont interruptibles.
+
+Deux situations empêchent une reprise automatique et conservent la réservation :
+
+- `uncertain_command` : l'intention est durable mais la réponse du jeu manque.
+- `incomplete_cycle` : un cycle a émis des commandes sans enregistrer son point
+  de reprise final, par exemple après une coupure ou un arrêt en cours de cycle.
+
+Le gestionnaire ne réémet pas ces ordres et ne libère pas la flotte en réponse à
+un simple `stop`. Conservez le registre et les états pour une réconciliation
+opérateur avec le jeu. Aucun effacement de journal ni reprise forcée n'est proposé
+comme remède automatique : reconstruire une décision tactique perdue exige des
+preuves suffisantes. Un arrêt pendant une attente entre deux cycles propres
+permet en revanche une reprise automatique après redémarrage du superviseur.
+Les missiles et déplacements déjà acceptés continuent dans le jeu après l'arrêt.
+
+Le quota est commun aux processus partageant un token, y compris les diagnostics,
+paginations et alertes. Une file SQLite attribue les départs, respecte `Retry-After`
+et les en-têtes de quota. Les cycles d'activité ont priorité ; une demande en attente
+cinq secondes rejoint la priorité haute pour éviter la famine. Le rythme configuré
+reste une limite de départ des requêtes, pas une garantie de surveillance à vingt secondes.
+
+### Conversion explicite de la configuration existante
+
+Les trois anciens scripts et le chargement JSON ont été supprimés. Pour reprendre
+une ancienne configuration, utilisez le script suivant après installation du paquet.
+Indiquez les répertoires d'état réellement employés par vos anciens contrôleurs ;
+ils ne sont ni déplacés ni transformés. Exemple depuis la racine avec les anciens
+chemins par défaut :
+
+```console
+python scripts/others_control/migrations/migrate-config.py \
+  --source scripts/others_control/config.json \
+  --destination scripts/others_control/config.toml \
+  --token-file scripts/others_control/api-token \
+  --logistics-state-dir var/others-logistics \
+  --journal-dir scripts/others_control/logs
+```
+
+Simulation par défaut ; ajoutez `--apply` pour créer le TOML et le fichier secret.
+Aucun fichier existant n'est écrasé et aucun secret n'est affiché. La source JSON
+reste en place pour contrôle ; le programme courant ne la lit jamais.
+Les formats et clés des journaux de flottes restent inchangés. Pour une nouvelle
+installation sur la VM, choisissez directement les chemins définitifs du TOML.
+Le futur rôle de déploiement est décrit dans [role-ansible/README.md](role-ansible/README.md).
 
 ## Construction ponctuelle d’un dépôt
 
-Le script suivant choisit le premier auxiliaire embarqué libre du vaisseau mère
-et lance la construction d’un dépôt dans son secteur courant :
+La commande choisit le premier auxiliaire embarqué libre du vaisseau mère et lance
+la construction d'un dépôt dans son secteur courant :
 
 ```console
-python3 scripts/others_control/build_germination_depot.py \
-  --token TOKEN_OTHERS \
+others-control-build-depot \
+  --config scripts/others_control/config.toml \
+  --manager-config scripts/others_control/manager.toml \
   --mothership-id ship_0123456789abcdefabcd
 ```
 
-L’API locale `http://127.0.0.1:8000` est utilisée par défaut. Pour viser une
-autre instance :
-
-```console
-python3 scripts/others_control/build_germination_depot.py \
-  --base-url https://jeu.example \
-  --token TOKEN_OTHERS \
-  --mothership-id ship_0123456789abcdefabcd
-```
-
-La commande vérifie que l’identifiant désigne un vaisseau mère, parcourt tous
+Pour viser une autre instance, fournissez une configuration contenant son URL et
+son fichier de token. La commande vérifie l'identifiant du vaisseau mère, parcourt
 ses auxiliaires par pagination et retient le premier identifiant disponible.
-Le serveur choisit le secteur courant, réserve les 2 ECE de métaux nécessaires
-et renvoie l’action de construction prévue pour trente minutes.
+Le serveur choisit le secteur courant, réserve les 2 ECE de métaux nécessaires et
+renvoie l'action de construction prévue pour trente minutes. Cette commande émet
+un ordre de jeu ; coordonnez-la avec le contrôleur de la même flotte.
 
 ## Défense étoile — attente
 
 ### Journaux spectateur
 
 Le contrôleur écrit automatiquement un journal de bord dans
-`scripts/others_control/logs/{mothership-id}.log`, en complément de la sortie
+`{journal_dir}/{mothership-id}.log`, en complément de la sortie
 habituelle accessible via `journalctl`. Avec `--fleet-id`, le nom du fichier
 utilise également l'identifiant du vaisseau mère, résolu lors de la lecture de
-la flotte. Aucun changement des commandes systemd n'est nécessaire si leur
-utilisateur peut écrire dans `scripts/others_control/logs`.
+la flotte. L'utilisateur de service doit pouvoir écrire dans `journal_dir`.
 
-Le dossier est créé automatiquement et ignoré par Git, y compris les archives
-et l'état de suivi. Son chemin dépend de l'emplacement du script, pas du
-répertoire de lancement. Chaque ligne contient une date avec fuseau et une
+Le dossier est créé automatiquement dans le chemin configuré, hors du paquet
+installé, y compris les archives et l'état de suivi. Chaque ligne contient une date avec fuseau et une
 catégorie ; le fichier est en UTF-8 et ouvert en ajout. Il tourne à **10 Mio**,
 avec **cinq archives** (`.log.1` à `.log.5`). Exemple de consultation :
 
 ```console
-tail -F scripts/others_control/logs/ship_0123456789abcdefabcd.log
+tail -F /var/lib/others-control/spectator/ship_0123456789abcdefabcd.log
 ```
 
 Événements retenus :
@@ -93,7 +264,7 @@ peut retarder la collecte. Les messages d'alerte sont conservés tels que fourni
 par le serveur, y compris leur langue (actuellement l'anglais).
 
 L'historique des vaisseaux et les identifiants d'alertes écrites en attente
-d'acquittement sont sauvegardés dans `logs/.state/{mothership-id}.json`.
+d'acquittement sont sauvegardés dans `{journal_dir}/.state/{mothership-id}.json`.
 Conservez ce fichier lors des redémarrages : il permet de rattacher une alerte
 à un vaisseau désormais absent, et de retenter un acquittement sans répéter le
 message. Les anciens vaisseaux jamais observés ne peuvent pas être attribués :
@@ -153,7 +324,7 @@ chargement d'une navette ; elles peuvent reprendre pendant le rappel et le voyag
 Sans excédent exportable ou transporteur admissible, un message explique le
 blocage du déchargement et la production reste autorisée à libérer de la place.
 
-Le journal est enregistré sous `var/others-logistics`, séparément par serveur et
+Le journal est enregistré sous `logistics_state_dir`, séparément par serveur et
 flotte. Il conserve les étapes, les identifiants d'action et les requêtes avec leurs
 clés d'idempotence avant envoi, pour reprendre après un redémarrage ou une réponse
 HTTP perdue. Conservez ce répertoire et utilisez un seul contrôleur par flotte.
@@ -218,8 +389,8 @@ La formation en étoile, les relèves, les navettes et les déménagements sont 
 pendant ce maintien. Les réparations, le réarmement et le ravitaillement locaux
 continuent ; la production et la moisson locales restent possibles hors combat.
 Les missions habituelles reprennent ensuite depuis la nouvelle position du vaisseau
-mère. L'alerte et le délai de deux heures sont uniquement conservés en mémoire :
-un redémarrage du script ne les restaure pas.
+mère. L'alerte et le délai de deux heures sont conservés dans les points de
+reprise tactiques du registre ; une reprise propre restaure leur échéance initiale.
 
 ### Déménagement après épuisement du secteur
 
@@ -271,20 +442,20 @@ incertain n'interdit donc pas un déploiement.
 Lancez le mode continu avec l'identifiant public du vaisseau mère :
 
 ```console
-python3 scripts/others_control/defense_etoile_attente.py --mothership-id ship_0123456789abcdefabcd
+others-control-defense --config scripts/others_control/config.toml --manager-config scripts/others_control/manager.toml --mothership-id ship_0123456789abcdefabcd
 ```
 
 Vous pouvez aussi désigner directement la flotte ; son vaisseau mère est alors
 identifié automatiquement :
 
 ```console
-python3 scripts/others_control/defense_etoile_attente.py --fleet-id fleet_0123456789abcdefabcd
+others-control-defense --config scripts/others_control/config.toml --manager-config scripts/others_control/manager.toml --fleet-id fleet_0123456789abcdefabcd
 ```
 
 Pour vérifier une seule réconciliation sans maintenir le processus en attente :
 
 ```console
-python3 scripts/others_control/defense_etoile_attente.py --once --fleet-id fleet_0123456789abcdefabcd
+others-control-defense --config scripts/others_control/config.toml --manager-config scripts/others_control/manager.toml --once --fleet-id fleet_0123456789abcdefabcd
 ```
 
 Le contrôleur vérifie toutes les vingt secondes les activités attribuables aux
@@ -474,16 +645,23 @@ Le cycle reprend à cet endroit, sans refaire les appels déjà réussis (égale
 avec `--once`). Sans délai serveur exploitable, l’attente augmente de 5 à 300
 secondes. Ctrl+C permet d’arrêter l’attente. Ces pauses peuvent allonger les
 cycles de surveillance.
-La régulation est locale à chaque instance du script.
+La régulation est partagée entre les processus utilisant le même registre et le même token.
 
 ### Architecture et tests
 
-`defense_etoile_attente.py` est uniquement le point d'entrée canonique. Le
-paquet `defense_etoile` sépare la CLI et le transport HTTP de la logique
-d'armement, de ravitaillement, de formation, de logistique, d'observation, de détection des
-événements, d'engagement et de connaissance des dangers. Les modules tactiques
-dépendent du protocole `OthersApi`, ce qui permet de les tester sans serveur ni
-base de données.
+Le paquet installable expose trois commandes : `others-control-defense`,
+`others-control-check` et `others-control-build-depot`. `cli/` construit leurs
+dépendances ; `manager/worker.py` exécute la boucle via le protocole
+`strategies/base.py`. Le superviseur utilise des processus séparés, un registre SQLite et des verrous
+Linux. La boucle accepte une horloge et une attente injectées,
+conserve les échéances d'activité, de réconciliation et d'alertes, et ferme le
+journal même lors d'une interruption pendant une reprise réseau.
+
+`game_api/` fournit le transport HTTP, le protocole `OthersApi`, les contrats et
+les types spatiaux communs. Son observateur est une interface injectée, sans
+import du journal concret ni des tactiques. `observability/` contient le journal
+spectateur ; `strategies/defense_etoile/` conserve les décisions de formation,
+combat et logistique. Le secteur cible initial reste à implémenter en phase 3.
 
 La suite Python se lance depuis la racine du projet :
 

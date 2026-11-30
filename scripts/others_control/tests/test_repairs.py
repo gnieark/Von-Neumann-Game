@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 from decimal import Decimal
 import unittest
 from unittest.mock import patch
 
-from scripts.others_control.defense_etoile.controller import DefenseEtoileAttente
-from scripts.others_control.defense_etoile.errors import ApiContractError, ApiRequestError
-from scripts.others_control.defense_etoile.geometry import NEIGHBOR_OFFSETS
-from scripts.others_control.defense_etoile.models import CycleResult
-from scripts.others_control.defense_etoile.repairs import FleetRepairCoordinator
+from others_control.strategies.defense_etoile.controller import DefenseEtoileAttente
+from others_control.game_api.errors import ApiContractError, ApiRequestError
+from others_control.game_api.geometry import NEIGHBOR_OFFSETS
+from others_control.strategies.defense_etoile.models import CycleResult
+from others_control.strategies.defense_etoile.repairs import FleetRepairCoordinator
 from scripts.others_control.tests.support import FakeApi, auxiliary, detailed_scan, missile_item, movement, ship
 
 

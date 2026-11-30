@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 import copy
 import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.others_control.defense_etoile.controller import DefenseEtoileAttente
-from scripts.others_control.defense_etoile.errors import ApiRequestError, ConfigurationError
-from scripts.others_control.defense_etoile.geometry import NEIGHBOR_OFFSETS, coordinate_distance
-from scripts.others_control.defense_etoile.models import CycleResult
-from scripts.others_control.defense_etoile.relocation import FleetRelocationCoordinator, second_ring
+from others_control.strategies.defense_etoile.controller import DefenseEtoileAttente
+from others_control.game_api.errors import ApiRequestError, ConfigurationError
+from others_control.game_api.geometry import NEIGHBOR_OFFSETS, coordinate_distance
+from others_control.strategies.defense_etoile.models import CycleResult
+from others_control.strategies.defense_etoile.relocation import FleetRelocationCoordinator, second_ring
 from scripts.others_control.tests.support import FakeApi, auxiliary, detailed_scan, movement, sector, ship
 
 

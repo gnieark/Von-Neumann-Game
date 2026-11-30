@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 from copy import deepcopy
 from datetime import datetime, timezone
 import unittest
 from unittest.mock import patch
 
-from scripts.others_control.defense_etoile.controller import DefenseEtoileAttente
-from scripts.others_control.defense_etoile.errors import ApiContractError, ApiRequestError
-from scripts.others_control.defense_etoile.models import CycleResult
-from scripts.others_control.defense_etoile.refueling import FleetRefuelingCoordinator
+from others_control.strategies.defense_etoile.controller import DefenseEtoileAttente
+from others_control.game_api.errors import ApiContractError, ApiRequestError
+from others_control.strategies.defense_etoile.models import CycleResult
+from others_control.strategies.defense_etoile.refueling import FleetRefuelingCoordinator
 from scripts.others_control.tests.support import FakeApi, auxiliary, detailed_scan, missile_item, movement, ship
 
 

@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 import json
 from io import BytesIO
 from urllib.error import HTTPError
 import unittest
 from unittest.mock import Mock, patch
 
-from scripts.others_control.defense_etoile.http_api import HttpOthersApi
-from scripts.others_control.defense_etoile.errors import ApiRequestError
+from others_control.game_api.http_api import HttpOthersApi
+from others_control.game_api.errors import ApiRequestError
 
 
 class FakeResponse:
@@ -25,7 +27,7 @@ class FakeResponse:
 
 
 class HttpApiTests(unittest.TestCase):
-    @patch("scripts.others_control.defense_etoile.http_api.urlopen")
+    @patch("others_control.game_api.http_api.urlopen")
     def test_known_depots_and_inventory_use_canonical_read_routes(self, send: Mock) -> None:
         entries = [{"relativeCoordinates": {"x": 2, "y": 0, "z": 0}}]
         send.side_effect = [FakeResponse({"knownDepots": entries}), FakeResponse({"items": []})]
@@ -35,7 +37,7 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual("http://localhost/api/others/fleets/fleet%2Fa/known-depots", send.call_args_list[0].args[0].full_url)
         self.assertEqual("http://localhost/api/others/germination-depots/depot%2Fa/inventory?limit=1", send.call_args_list[1].args[0].full_url)
 
-    @patch("scripts.others_control.defense_etoile.http_api.urlopen")
+    @patch("others_control.game_api.http_api.urlopen")
     def test_depot_deposit_preserves_payload_and_key_on_retry(self, send: Mock) -> None:
         send.side_effect = [self.rate_limit("1"), FakeResponse({"action": {"id": "deposit"}})]
         api = HttpOthersApi("http://localhost", "token", 10, logger=lambda _: None)
@@ -46,7 +48,7 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual({"depotId": "depot", "resources": {"metals": 1.2345, "deuterium": .5}, "itemIds": []}, json.loads(first.data))
         self.assertIsNotNone(first.get_header("Idempotency-key"))
 
-    @patch("scripts.others_control.defense_etoile.http_api.urlopen")
+    @patch("others_control.game_api.http_api.urlopen")
     def test_repair_uses_canonical_route_payload_and_stable_retry_key(self, send: Mock) -> None:
         send.side_effect = [self.rate_limit(), FakeResponse({"action": {"id": "repair"}})]
         api = HttpOthersApi("http://localhost", "token", 10, logger=lambda _: None)
@@ -57,7 +59,7 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual({"integrityPercent": 3}, json.loads(first.data))
         self.assertIsNotNone(first.get_header("Idempotency-key"))
 
-    @patch("scripts.others_control.defense_etoile.http_api.urlopen")
+    @patch("others_control.game_api.http_api.urlopen")
     def test_resource_transfer_sends_metals_to_the_target_inventory(self, send: Mock) -> None:
         send.return_value = FakeResponse({"action": {"id": "supply"}})
         api = HttpOthersApi("http://localhost", "token", 10)
@@ -78,11 +80,11 @@ class HttpApiTests(unittest.TestCase):
         def advance(delay: float) -> None:
             clock[0] += delay
         self.sleep = self.enterContext(patch(
-            "scripts.others_control.defense_etoile.http_api.time.sleep",
+            "others_control.game_api.http_api.time.sleep",
             side_effect=advance,
         ))
         self.enterContext(patch(
-            "scripts.others_control.defense_etoile.http_api.time.monotonic",
+            "others_control.game_api.http_api.time.monotonic",
             side_effect=lambda: clock[0],
         ))
 
@@ -94,7 +96,7 @@ class HttpApiTests(unittest.TestCase):
             BytesIO(b'{"error":{"code":"rate_limit_exceeded"}}'),
         )
 
-    @patch("scripts.others_control.defense_etoile.http_api.urlopen")
+    @patch("others_control.game_api.http_api.urlopen")
     def test_429_resumes_failed_page_without_restarting_collection(self, send: Mock) -> None:
         send.side_effect = [
             FakeResponse({"auxiliaries": [{"id": "a"}], "nextCursor": "next"}),
@@ -110,7 +112,7 @@ class HttpApiTests(unittest.TestCase):
         self.assertIn("cursor=next", requests[3].full_url)
         self.assertEqual([1.0, 12.0, 2.0], [c.args[0] for c in self.sleep.call_args_list])
 
-    @patch("scripts.others_control.defense_etoile.http_api.urlopen")
+    @patch("others_control.game_api.http_api.urlopen")
     def test_429_retries_identical_command_with_backoff(self, send: Mock) -> None:
         send.side_effect = [self.rate_limit(), self.rate_limit(),
                             FakeResponse({"action": {"id": "done"}})]
@@ -121,7 +123,7 @@ class HttpApiTests(unittest.TestCase):
         self.assertIsNotNone(requests[0].get_header("Idempotency-key"))
         self.assertEqual([5.0, 10.0], [c.args[0] for c in self.sleep.call_args_list])
 
-    @patch("scripts.others_control.defense_etoile.http_api.urlopen")
+    @patch("others_control.game_api.http_api.urlopen")
     def test_other_http_errors_are_not_replayed(self, send: Mock) -> None:
         send.side_effect = HTTPError("http://localhost", 503, "Unavailable", {}, BytesIO(b""))
         api = HttpOthersApi("http://localhost", "token", 10)
@@ -129,7 +131,7 @@ class HttpApiTests(unittest.TestCase):
             api.get_inventory("mother")
         self.assertEqual(1, send.call_count)
 
-    @patch("scripts.others_control.defense_etoile.http_api.urlopen")
+    @patch("others_control.game_api.http_api.urlopen")
     def test_auxiliary_collection_follows_opaque_pagination(self, urlopen_mock: Mock) -> None:
         urlopen_mock.side_effect = [
             FakeResponse({"auxiliaries": [{"id": "aux-a"}], "nextCursor": "cursor-a"}),
@@ -143,7 +145,7 @@ class HttpApiTests(unittest.TestCase):
         second_request = urlopen_mock.call_args_list[1].args[0]
         self.assertIn("cursor=cursor-a", second_request.full_url)
 
-    @patch("scripts.others_control.defense_etoile.http_api.urlopen")
+    @patch("others_control.game_api.http_api.urlopen")
     def test_get_action_encodes_its_identifier(self, urlopen_mock: Mock) -> None:
         urlopen_mock.return_value = FakeResponse({"action": {"id": "action/a"}})
         api = HttpOthersApi("http://127.0.0.1:8000", "token", 10)
@@ -156,7 +158,7 @@ class HttpApiTests(unittest.TestCase):
             urlopen_mock.call_args.args[0].full_url,
         )
 
-    @patch("scripts.others_control.defense_etoile.http_api.urlopen")
+    @patch("others_control.game_api.http_api.urlopen")
     def test_craft_and_harvest_build_canonical_requests(self, urlopen_mock: Mock) -> None:
         urlopen_mock.side_effect = [
             FakeResponse({"action": {"id": "craft-action"}}),
@@ -184,7 +186,7 @@ class HttpApiTests(unittest.TestCase):
             harvest_request.get_header("Idempotency-key").startswith("defense-harvest-")
         )
 
-    @patch("scripts.others_control.defense_etoile.http_api.urlopen")
+    @patch("others_control.game_api.http_api.urlopen")
     def test_move_ship_builds_the_canonical_request(self, urlopen_mock: Mock) -> None:
         urlopen_mock.return_value = FakeResponse({"action": {"endsAt": None}})
         api = HttpOthersApi("http://127.0.0.1:8000", "token", 10)
@@ -207,7 +209,7 @@ class HttpApiTests(unittest.TestCase):
         self.assertTrue(request.get_header("Idempotency-key").startswith("defense-etoile-"))
         self.assertEqual({"endsAt": None}, action)
 
-    @patch("scripts.others_control.defense_etoile.http_api.urlopen")
+    @patch("others_control.game_api.http_api.urlopen")
     def test_deuterium_transfer_retries_the_canonical_request(self, send: Mock) -> None:
         send.side_effect = [self.rate_limit("2"), FakeResponse({"action": {"id": "fuel-action"}})]
         api = HttpOthersApi("http://localhost", "token", 10, logger=lambda _: None)
@@ -220,7 +222,7 @@ class HttpApiTests(unittest.TestCase):
         self.assertIs(request, send.call_args_list[1].args[0])
         self.assertEqual({"id": "fuel-action"}, action)
 
-    @patch("scripts.others_control.defense_etoile.http_api.urlopen")
+    @patch("others_control.game_api.http_api.urlopen")
     def test_inventory_transfer_builds_the_canonical_request(
         self, urlopen_mock: Mock
     ) -> None:

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 import unittest
 
-from scripts.others_control.defense_etoile.geometry import coordinate_distance, movement_hop
+from others_control.game_api.geometry import coordinate_distance, movement_hop
 
 
 class GeometryTests(unittest.TestCase):

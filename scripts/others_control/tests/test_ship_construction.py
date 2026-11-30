@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 from datetime import datetime, timedelta, timezone
 from typing import Any
 import unittest
 from unittest.mock import patch
 
-from scripts.others_control.defense_etoile.errors import ApiRequestError
-from scripts.others_control.defense_etoile.logistics import MothershipLogistics
-from scripts.others_control.defense_etoile.models import CycleResult
+from others_control.game_api.errors import ApiRequestError
+from others_control.strategies.defense_etoile.logistics import MothershipLogistics
+from others_control.strategies.defense_etoile.models import CycleResult
 from scripts.others_control.tests.support import FakeApi, auxiliary, missile_item, ship
 from scripts.others_control.tests.test_logistics import harvestable_scan
 

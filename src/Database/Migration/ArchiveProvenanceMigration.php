@@ -18,12 +18,13 @@ final class ArchiveProvenanceMigration
     private array $changes = [];
     private array $deposits = [];
     private array $inferences = [];
+    private array $approximations = [];
 
-    public function __construct(private readonly PDO $pdo, private readonly string $universePath, private readonly array $overrides = [], private readonly float $minimumHabitability = 0.5) {}
+    public function __construct(private readonly PDO $pdo, private readonly string $universePath, private readonly array $overrides = [], private readonly float $minimumHabitability = 0.5, private readonly bool $assignNearest = false) {}
 
     public function plan(): array
     {
-        $this->issues = $this->assignments = $this->changes = $this->deposits = $this->inferences = [];
+        $this->issues = $this->assignments = $this->changes = $this->deposits = $this->inferences = $this->approximations = [];
         $this->missions = $this->pdo->query("SELECT * FROM probe_missions WHERE type='first_contact.oracle' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
         foreach ($this->missions as &$mission) { $mission['metadata'] = json_decode($mission['metadata_json'], true, 512, JSON_THROW_ON_ERROR); }
         unset($mission);
@@ -65,6 +66,9 @@ final class ArchiveProvenanceMigration
                     $probeId = isset($container['origin_probe_id']) ? (int) $container['origin_probe_id'] : null;
                 }
                 $origin = $metadata['originPlanetId'] ?? $this->overrides['items'][$uid] ?? $this->inferItem($uid, $metadata, $probeId);
+                if ($origin === null && $this->assignNearest) {
+                    $origin = $this->approximateItem($uid, $metadata, $probeId, $container ?: null);
+                }
                 if (!$this->validOrigin($origin)) {
                     $this->issues[] = ['reason' => 'Unresolved archive origin', 'table' => $table, 'uid' => $uid];
                     continue;
@@ -95,6 +99,10 @@ final class ArchiveProvenanceMigration
                     if (($object['itemType'] ?? null) !== ProbeItem::TYPE_BIOLOGICAL_ARCHIVE) { continue; }
                     $key = substr($file->getPathname(), strlen(rtrim($this->universePath, '/')) + 1) . '#' . $object['id'];
                     $origin = $object['originPlanetId'] ?? $this->overrides['drifting'][$key] ?? null;
+                    if ($origin === null && $this->assignNearest) {
+                        $origin = $this->nearestOrigin(['key' => $key, 'quantity' => $object['quantity'] ?? null],
+                            [['sector' => $data['coordinates'], 'basis' => 'drifting_sector']], null, null, null);
+                    }
                     if (!$this->validOrigin($origin)) {
                         // A drifting pile might have been jettisoned from another world.
                         // A nearby Oracle planet alone is not sufficient proof.
@@ -116,7 +124,74 @@ final class ArchiveProvenanceMigration
         }
         $this->repairActiveProgress();
         return ['format' => 'archive-provenance-v1', 'issues' => $this->issues, 'assignments' => $this->assignments,
-            'inferences' => $this->inferences, 'sql' => $this->changes, 'files' => $files];
+            'inferences' => $this->inferences, 'approximations' => $this->approximations, 'sql' => $this->changes, 'files' => $files];
+    }
+
+    /** Explicit operator-approved approximation, never used by the running game. */
+    private function approximateItem(string $uid, array $metadata, ?int $probeId, ?array $container): ?string
+    {
+        $probeIds = $probeId === null ? [] : [$probeId];
+        if (isset($metadata['recoveredByMannyId'])) {
+            $q = $this->pdo->prepare('SELECT probe_id FROM mannies WHERE uid=?');
+            $q->execute([$metadata['recoveredByMannyId']]);
+            $collectorProbe = $q->fetchColumn();
+            if ($collectorProbe) { $probeIds[] = (int) $collectorProbe; }
+        }
+        $playerId = isset($container['owner_player_id']) ? (int) $container['owner_player_id'] : null;
+        $historical = $current = [];
+        $at = $metadata['recoveredAt'] ?? null;
+        foreach (array_unique($probeIds) as $id) {
+            $q = $this->pdo->prepare('SELECT * FROM neumann_probes WHERE id=?');
+            $q->execute([$id]);
+            $probe = $q->fetch(PDO::FETCH_ASSOC);
+            if ($probe) {
+                $playerId ??= (int) $probe['player_id'];
+                $current[] = ['sector' => ['x' => (int) $probe['sector_x'], 'y' => (int) $probe['sector_y'], 'z' => (int) $probe['sector_z']], 'basis' => 'current_probe_sector', 'probeId' => $id];
+            }
+            if ($at === null) { continue; }
+            $q = $this->pdo->prepare("SELECT * FROM probe_movements WHERE probe_id=? AND status='arrived' AND arrival_at<=? ORDER BY arrival_at DESC,id DESC LIMIT 1");
+            $q->execute([$id, $at]);
+            $arrival = $q->fetch(PDO::FETCH_ASSOC);
+            if ($arrival) {
+                $historical[] = ['sector' => ['x' => (int) $arrival['target_x'], 'y' => (int) $arrival['target_y'], 'z' => (int) $arrival['target_z']],
+                    'basis' => 'last_arrival_before_recovery', 'probeId' => $id, 'movementId' => $arrival['id']];
+            }
+        }
+        // A container is a better last-resort location than its carrier's current position.
+        if ($container !== null) {
+            $current = [['sector' => ['x' => (int) $container['sector_x'], 'y' => (int) $container['sector_y'], 'z' => (int) $container['sector_z']], 'basis' => 'container_sector']];
+        }
+        return $this->nearestOrigin(['uid' => $uid, 'recoveredAt' => $at], $historical ?: $current, $playerId, $at,
+            ($container['mode'] ?? null) === 'dropped_on_planet' ? $container['target_object_id'] : null);
+    }
+
+    private function nearestOrigin(array $identity, array $references, ?int $playerId, ?string $at, ?string $excludedPlanet): ?string
+    {
+        if ($references === []) { return null; }
+        $candidates = array_filter($this->missions, fn(array $m): bool =>
+            $this->validOrigin($m['metadata']['planetId'] ?? null)
+            && $m['metadata']['planetId'] !== $excludedPlanet
+            && ($at === null || $m['created_at'] <= $at));
+        $owned = $playerId === null ? [] : array_filter($candidates, fn(array $m): bool => (int) $m['player_id'] === $playerId);
+        $scope = $owned === [] ? 'all_players' : 'owner';
+        $candidates = $owned ?: $candidates;
+        $ranked = [];
+        $grid = new \VonNeumannGame\Sector\SectorGrid();
+        foreach ($candidates as $mission) {
+            $s = $mission['metadata']['sector'];
+            $destination = new SectorCoordinates((int) $s['x'], (int) $s['y'], (int) $s['z']);
+            foreach ($references as $reference) {
+                $r = $reference['sector'];
+                $distance = $grid->getDistance(new SectorCoordinates((int) $r['x'], (int) $r['y'], (int) $r['z']), $destination);
+                $ranked[] = ['missionId' => (int) $mission['id'], 'originPlanetId' => $mission['metadata']['planetId'], 'distance' => $distance, 'reference' => $reference];
+            }
+        }
+        usort($ranked, fn(array $a, array $b): int => [$a['distance'], $a['missionId']] <=> [$b['distance'], $b['missionId']]);
+        if ($ranked === []) { return null; }
+        $best = $ranked[0];
+        $ties = array_values(array_unique(array_column(array_filter($ranked, fn(array $r): bool => $r['distance'] === $best['distance']), 'originPlanetId')));
+        $this->approximations[] = $identity + $best + ['candidateScope' => $scope, 'equallyNearOrigins' => $ties];
+        return $best['originPlanetId'];
     }
 
     private function validOrigin(mixed $origin): bool
