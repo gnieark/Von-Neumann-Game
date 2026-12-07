@@ -2,6 +2,12 @@
 
 Toutes les modifications notables de Von Neumann Game seront documentées ici, avec une attention particulière aux changements qui peuvent impacter les frontends et les intégrations API.
 
+## 2026-12-07
+
+### Added
+
+- Others control, phase 3 : installation initiale persistante de `defense_etoile`, rappel des auxiliaires libres et interruption des moissons par les routes existantes, attente des autres tâches, regroupement des unités mobiles, ravitaillement et déplacements par étapes de dix secteurs maximum. Les gardiens restent affectés à leurs dépôts ; l'installation a priorité sur la mobilisation autonome, tout en conservant la défense locale. Suivi des arrivées réelles et reprise des départs partiels ; cible, secteur courant relatif et phases d'attente visibles en administration locale. Scan insuffisant : attente explicite ; danger confirmé : blocage sans substitution de destination. Migration explicite des points de reprise tactiques v1 vers v2 avec sauvegarde obligatoire via `scripts/others_control/migrations/migrate-tactical-state.py`. Paquet Python 0.3.0 ; schéma SQL et contrat API du jeu inchangés.
+
 ## 2026-11-30
 
 ### Changed

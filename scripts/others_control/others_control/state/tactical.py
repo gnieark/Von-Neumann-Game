@@ -11,8 +11,9 @@ from others_control.manager.errors import ManagerError
 from others_control.state.secrets import canonical
 from others_control.strategies.defense_etoile.models import ScoutState, ScoutObservation, EngagementEvent, EventKind
 from others_control.strategies.defense_etoile.central_defense import PendingMissile, LaserAssignment
+from others_control.strategies.defense_etoile.installation import InstallationState
 
-TYPES = {cls.__name__: cls for cls in (ScoutState, ScoutObservation, EngagementEvent, PendingMissile, LaserAssignment)}
+TYPES = {cls.__name__: cls for cls in (ScoutState, ScoutObservation, EngagementEvent, PendingMissile, LaserAssignment, InstallationState)}
 CENTRAL = ('mothership_id', 'fleet_id', 'center', 'at_war', 'pending_missiles', 'visible_missile_ids',
            'interception_target_ids', 'laser_assignments', 'recalled_sentinel_ids', 'excluded_ship_ids')
 LOGISTICS = ('_harvest_cycle_started_at', '_harvest_cycle_ends_at', '_harvest_target_id', '_command_sequence')
@@ -61,7 +62,8 @@ def decode(value):
 
 def snapshot(controller):
     return encode({
-        'version': 1,
+        'version': 2,
+        'installation': controller.installation,
         'central': {key: getattr(controller.central_defense, key) for key in CENTRAL},
         'scouts': controller.formation.engagement.scout_states,
         'depot': {'destination': controller.depot_defense.destination, 'hold_until': controller.depot_defense.hold_until},
@@ -94,6 +96,8 @@ def valid_type(value, expected):
 
 
 def validate_snapshot(data):
+    if set(data) != {'version', 'installation', 'central', 'scouts', 'depot', 'logistics', 'hazards'} or type(data['version']) is not int or data['version'] != 2:
+        raise ValueError()
     coordinates = tuple[int,int,int]
     central = {
         'mothership_id': str | None, 'fleet_id': str | None, 'center': coordinates | None,
@@ -114,14 +118,25 @@ def validate_snapshot(data):
             raise ValueError()
     if not valid_type(data['scouts'],dict[str,ScoutState]):
         raise ValueError()
+    if not valid_type(data['installation'], InstallationState | None):
+        raise ValueError()
+    state = data['installation']
+    if state is not None:
+        if not state.directive_id or state.phase not in {
+            'preparing', 'waiting_tasks', 'waiting_fuel', 'waiting_scan', 'regrouping',
+            'travelling', 'defending', 'defending_during_preparation',
+        } or (state.installed != (state.phase == 'defending')):
+            raise ValueError()
+        for point in (state.target, state.origin, state.current, state.waypoint):
+            if point is not None and sum(point) % 2:
+                raise ValueError()
 
 
 def restore(controller, value):
     try:
         data = decode(value)
-        if set(data) != {'version', 'central', 'scouts', 'depot', 'logistics', 'hazards'} or type(data['version']) is not int or data['version'] != 1:
-            raise ValueError()
         validate_snapshot(data)
+        controller.installation = data['installation']
         for section, keys, target in (
             ('central', CENTRAL, controller.central_defense),
             ('depot', ('destination', 'hold_until'), controller.depot_defense),

@@ -8,8 +8,11 @@ import time
 from others_control.game_api.errors import ApiRequestError, ApiContractError
 from others_control.game_api.http_api import HttpOthersApi
 from others_control.game_api.rate_limit import SharedRateLimiter
+from others_control.game_api.geometry import parse_coordinates
 from others_control.observability.spectator import SpectatorJournal
 from others_control.state.tactical import Checkpoint
+from others_control.state.secrets import canonical
+from others_control.state.tactical import encode
 from others_control.strategies.defense_etoile.controller import DefenseEtoileAttente
 from .commands import CommandJournal
 from .errors import ManagerError, StopRequested
@@ -55,9 +58,10 @@ class ManagedController:
     def _cycle(self, method, priority):
         self.checkpoint.begin()
         self.limiter.priority = priority
+        before = canonical(encode(self.controller.installation))
         try:
             result = method()
-        except (ConnectionError, ApiRequestError) as error:
+        except (ConnectionError, ApiRequestError, ManagerError) as error:
             # Known rejections/read failures may checkpoint the current in-memory decisions.
             # An ambiguous write remains pending, so save() refuses and blocks the fleet.
             self.checkpoint.save()
@@ -65,7 +69,10 @@ class ManagedController:
                 raise ManagerError('game_access_denied') from None
             raise
         self.checkpoint.save()
-        self.repo.worker_update(self.identifier, self.run_id, status='running', phase='defending', progress=True)
+        state = self.controller.installation
+        phase = state.phase if state is not None else 'defending'
+        progress = before != canonical(encode(state)) or result.accepted_commands > 0
+        self.repo.worker_update(self.identifier, self.run_id, status='running', phase=phase, progress=progress)
         return result
 
     def run_cycle(self):
@@ -109,17 +116,15 @@ def run_directive(settings, identifier, run_id, event, parent_pid, once=False):
             target = repo.get(identifier)['targetSector']['relative']
             if mother is None:
                 raise ManagerError('mothership_unavailable')
-            if row['progress_at'] is None and (mother.get('movement') or (mother.get('sector') or {}).get('relative') != target):
-                # Phase 3 will add initial travel. Never silently ignore the requested target.
-                raise ManagerError('target_installation_not_implemented')
             controller = DefenseEtoileAttente(api, fleet_id=row['fleet_id'],
                                              logistics_state_dir=settings.logistics_dir / server_hash, logger=journal,
                                              repair_metals_per_point=settings.repair_metals_per_point,
                                              logistics_fuel_per_hop=settings.logistics_fuel_per_hop)
             checkpoint = Checkpoint(repo, row['fleet_id'], controller)
             checkpoint.load()
+            controller.install_at(identifier, parse_coordinates(target, 'directive.targetSector.relative'))
             managed = ManagedController(controller, checkpoint, repo, identifier, run_id, limiter)
-            repo.worker_update(identifier, run_id, status='running', phase='defending', pid=os.getpid(), progress=True)
+            repo.worker_update(identifier, run_id, status='running', phase=controller.installation.phase, pid=os.getpid())
             def on_retry(delay):
                 repo.worker_update(identifier, run_id, status='retry_wait', phase='game_temporarily_unavailable', next_retry_at=repo.clock()+delay)
             result = run_worker(managed, api, journal,

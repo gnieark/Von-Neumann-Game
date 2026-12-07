@@ -28,6 +28,27 @@ class FakeResponse:
 
 class HttpApiTests(unittest.TestCase):
     @patch("others_control.game_api.http_api.urlopen")
+    def test_recall_and_harvest_delete_use_canonical_routes_and_stable_keys(self, send: Mock) -> None:
+        send.return_value = FakeResponse({'action': {'id': 'action'}})
+        api = HttpOthersApi('http://localhost', 'token', 10)
+        api.recall_auxiliary('ship/a', 'aux/b', 'directive')
+        recall = send.call_args.args[0]
+        self.assertEqual('POST', recall.method)
+        self.assertTrue(recall.full_url.endswith('/ships/ship%2Fa/auxiliaries/aux%2Fb/recall'))
+        self.assertEqual({}, json.loads(recall.data))
+        api.recall_auxiliary('ship/a', 'aux/b', 'directive')
+        self.assertEqual(recall.get_header('Idempotency-key'), send.call_args.args[0].get_header('Idempotency-key'))
+        api.cancel_harvest('ship/a', 'harvest-action')
+        cancel = send.call_args.args[0]
+        self.assertEqual('DELETE', cancel.method)
+        self.assertTrue(cancel.full_url.endswith('/ships/ship%2Fa/harvest'))
+        self.assertIsNone(cancel.data)
+        api.cancel_harvest('ship/a', 'harvest-action')
+        self.assertEqual(cancel.get_header('Idempotency-key'), send.call_args.args[0].get_header('Idempotency-key'))
+        api.cancel_harvest('ship/a', 'another-action')
+        self.assertNotEqual(cancel.get_header('Idempotency-key'), send.call_args.args[0].get_header('Idempotency-key'))
+
+    @patch("others_control.game_api.http_api.urlopen")
     def test_known_depots_and_inventory_use_canonical_read_routes(self, send: Mock) -> None:
         entries = [{"relativeCoordinates": {"x": 2, "y": 0, "z": 0}}]
         send.side_effect = [FakeResponse({"knownDepots": entries}), FakeResponse({"items": []})]

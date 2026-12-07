@@ -138,7 +138,24 @@ class Repository:
             row = db.execute('SELECT * FROM directives WHERE id=?', (identifier,)).fetchone()
             if row is None:
                 raise ManagerError('directive_not_found')
-            return dict(row) if private else self.public(row)
+            if private:
+                return dict(row)
+            result = self.public(row)
+            result['currentSector'] = None
+            state = db.execute('SELECT snapshot FROM fleet_state WHERE fleet_id=?', (row['fleet_id'],)).fetchone()
+            if state and state['snapshot']:
+                from others_control.state.tactical import decode, validate_snapshot
+                try:
+                    data = decode(json.loads(state['snapshot']))
+                    if data.get('version') != 2:
+                        raise ManagerError('tactical_migration_required')
+                    validate_snapshot(data)
+                    installation = data['installation']
+                    if installation is not None and installation.directive_id == identifier and installation.current is not None:
+                        result['currentSector'] = {'frame': 'owner_home', 'relative': dict(zip(('x', 'y', 'z'), installation.current))}
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    raise ManagerError('invalid_tactical_state') from None
+            return result
 
     def list(self, fleet_id=None, *, limit=100, offset=0):
         if type(limit) is not int or not 1 <= limit <= 500 or type(offset) is not int or offset < 0:

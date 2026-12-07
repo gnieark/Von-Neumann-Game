@@ -1,7 +1,7 @@
 # Rôle Ansible Others control — Debian 13
 
 Ce répertoire réserve l'emplacement du rôle de déploiement prévu en phase 4.
-Les phases 1 et 2 fournissent le paquet, le superviseur et ses commandes locales ; ce répertoire n'est pas
+Les phases 1 à 3 fournissent le paquet, le superviseur, l'installation initiale des flottes et les commandes locales ; ce répertoire n'est pas
 encore un rôle exécutable et ne déploie aucun service.
 
 Le rôle ciblera **Debian 13** et devra assurer :
@@ -18,6 +18,8 @@ dans `templates/`. Les unités du superviseur et de l'API seront ajoutées lorsq
 l'API HTTP sera implémentée. Le superviseur existe déjà ; son unité devra utiliser
 `KillMode=control-group` et préserver le registre et la clé de chiffrement.
 L'initialisation explicite ne devra jamais être rejouée sur une base existante.
+Une mise à jour depuis la phase 2 devra exécuter la migration explicite des points
+de reprise tactiques, avec sauvegarde et workers arrêtés, avant le redémarrage.
 Les modèles auront une source unique.
 
 Les validations devront couvrir une VM Debian 13 vierge, une seconde exécution

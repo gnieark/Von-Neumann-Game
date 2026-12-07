@@ -386,13 +386,14 @@ class ManagedRuntimeTests(ManagerCase):
         self.assertIsNotNone(state['snapshot'])
         self.assertEqual(0,state['dirty'])
 
-    def test_target_outside_initial_sector_is_explicitly_blocked_without_command(self):
-        from scripts.others_control.tests.support import ship
+    def test_target_with_confirmed_danger_is_blocked_without_command(self):
+        from scripts.others_control.tests.support import ship, detailed_scan
         row=self.submit('fleet_test')
-        fake=FakeApi([ship('mother',(2,0,0),ship_type='mothership')])
+        fake=FakeApi([ship('mother',(2,0,0),ship_type='mothership')],
+                     scans={(0,0,0): detailed_scan(objects=[{'type':'black_hole'}])})
         requests=self.run_managed(row['id'],fake)
         self.assertEqual('blocked',self.repo.get(row['id'])['status'])
-        self.assertEqual('target_installation_not_implemented',self.repo.get(row['id'])['phase'])
+        self.assertEqual('installation_danger_confirmed',self.repo.get(row['id'])['phase'])
         self.assertTrue(all(method=='GET' for method,_ in requests))
 
     def test_parent_loss_interrupts_wait_without_releasing_fleet_early(self):

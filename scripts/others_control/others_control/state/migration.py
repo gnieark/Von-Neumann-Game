@@ -1,0 +1,57 @@
+"""Migration explicite des points de reprise tactiques v1 vers v2, hors exécution."""
+
+from contextlib import ExitStack
+import json
+import os
+import sqlite3
+
+from others_control.manager.errors import ManagerError
+from others_control.manager.locks import ProcessLock
+from others_control.manager.repository import Repository
+from others_control.state.secrets import canonical
+from .tactical import decode, encode, validate_snapshot
+from others_control.strategies.defense_etoile.installation import InstallationState
+
+
+def migrate(settings, *, apply=False, backup=None):
+    repo = Repository(settings)
+    with ExitStack() as stack:
+        stack.enter_context(ProcessLock(settings.locks, 'supervisor:' + settings.base_url))
+        db = stack.enter_context(repo.transaction())
+        fleets = db.execute('SELECT DISTINCT fleet_id FROM directives UNION SELECT fleet_id FROM fleet_state').fetchall()
+        for fleet in fleets:
+            stack.enter_context(ProcessLock(settings.locks, 'fleet:' + settings.base_url + ':' + fleet['fleet_id']))
+        if db.execute('SELECT 1 FROM fleet_state WHERE dirty=1').fetchone() or db.execute("SELECT 1 FROM commands WHERE status='pending'").fetchone():
+            raise ManagerError('reconcile_before_migration')
+        updates = []
+        for row in db.execute('SELECT fleet_id,snapshot FROM fleet_state WHERE snapshot IS NOT NULL'):
+            try:
+                data = decode(json.loads(row['snapshot']))
+                if data.get('version') == 2:
+                    validate_snapshot(data)
+                    continue
+                if set(data) != {'version','central','scouts','depot','logistics','hazards'} or type(data['version']) is not int or data['version'] != 1:
+                    raise ValueError()
+                data['version'] = 2
+                data['installation'] = None
+                active = db.execute("SELECT * FROM directives WHERE fleet_id=? AND status NOT IN ('stopped','failed','succeeded')", (row['fleet_id'],)).fetchone()
+                if active and active['progress_at'] is not None:
+                    target = json.loads(active['target'])['relative']
+                    data['installation'] = InstallationState(active['id'], tuple(target[k] for k in ('x','y','z')),
+                                                             phase='defending', installed=True)
+                validate_snapshot(data)
+                updates.append((canonical(encode(data)), row['fleet_id']))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                raise ManagerError('invalid_tactical_state') from None
+        blocked = db.execute("SELECT count(*) FROM directives WHERE status='blocked' AND phase='target_installation_not_implemented'").fetchone()[0]
+        if apply and (updates or blocked):
+            if backup is None:
+                raise ManagerError('migration_backup_required')
+            fd = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.close(fd)
+            with repo.connect() as source, sqlite3.connect(backup) as destination:
+                source.backup(destination)
+            db.executemany('UPDATE fleet_state SET snapshot=? WHERE fleet_id=?', updates)
+            db.execute("""UPDATE directives SET status='queued',phase='preparing',run_id=NULL,pid=NULL,outcome=NULL,
+                          next_retry_at=0 WHERE status='blocked' AND phase='target_installation_not_implemented'""")
+        return {'apply': apply, 'snapshots': len(updates), 'unblockedDirectives': blocked}

@@ -1,15 +1,67 @@
 # Others control
 
-Paquet Python de pilotage des flottes Others. Les phases 1 et 2 fournissent le
+Paquet Python de pilotage des flottes Others. Les phases 1 à 3 fournissent le
 client du jeu, la défense étoile, le registre SQLite, les points de reprise et le
 superviseur de plusieurs flottes. L'administration est actuellement locale :
 le serveur REST et le rôle Ansible exécutable viennent en phase 4.
 
-La phase 2 accepte `defense_etoile` lorsque le vaisseau mère est déjà dans le
-secteur initial demandé. Une autre destination donne l'état `blocked` avec
-`target_installation_not_implemented`, sans ordre de déplacement : l'acheminement
-initial appartient à la phase 3. Une fois la défense démarrée, ses déménagements
-autonomes restent permis et ne sont pas annulés lors d'une reprise.
+`defense_etoile` prépare et achemine maintenant la flotte vers le secteur initial
+demandé, puis active la défense habituelle. Les déménagements autonomes restent
+permis après cette installation et ne sont pas annulés lors d'une reprise.
+
+### Installation initiale — phase 3
+
+Le contrôleur demande le rappel des auxiliaires déployés libres (`POST .../recall`)
+et l'interruption des moissons actives (`DELETE .../harvest`). Il attend la fin
+effective des rappels et annulations ; les autres tâches se terminent normalement.
+Il ne lance ni nouvelle moisson ni nouvelle construction pendant la préparation.
+Les unités mobiles survivantes se regroupent auprès du vaisseau mère avant le
+départ ; les gardiens affectés à des dépôts sont exclus et continuent leur défense.
+Une attaque de dépôt ne détourne pas le porteur pendant l'installation.
+
+Le trajet utilise des étapes d'au plus dix secteurs. Le porteur part en dernier,
+et le point de passage est sauvegardé pour reprendre un départ partiellement
+accepté. Une étape attend l'arrivée de toutes les unités mobiles ; l'installation
+n'est acquise qu'après leur arrivée réelle et la disponibilité des auxiliaires.
+La défense tactique locale reste active pendant la préparation.
+
+Les phases sont `preparing`, `waiting_tasks`, `regrouping`, `waiting_fuel`,
+`waiting_scan`, `travelling`, `defending_during_preparation`, puis `defending`.
+`show` expose également `currentSector` dans le référentiel `owner_home` (null
+pendant un transit sans secteur observable). La cible initiale reste `targetSector`.
+`progress_at` évolue lors d'un changement d'état d'installation ou d'une commande
+acceptée ; le heartbeat continue pendant une attente sans progrès.
+
+Le ravitaillement réutilise les transferts existants, en réservant le prochain saut
+du porteur. Une pénurie reste `running / waiting_fuel`, sans abandon automatique
+ni délai maximal. Un auxiliaire ou un vaisseau éloigné à court de carburant peut
+nécessiter une intervention : aucun abandon ni secours improvisé n'est déclenché.
+
+La cible et les étapes doivent disposer d'un scan détaillé sans trou noir confirmé.
+Les scans insuffisants sont relus en `waiting_scan`, sans lancer une exploration
+risquée. **Un secteur jamais visité ne devient pas détaillé par simple attente** :
+il faut une connaissance acquise par la flotte pour débloquer cette situation.
+Un danger confirmé ou une destination refusée donne respectivement
+`blocked / installation_danger_confirmed` ou `installation_target_inaccessible`.
+Aucune autre destination n'est choisie automatiquement.
+
+### Mise à jour depuis la phase 2
+
+Les points de reprise tactiques passent au format 2, sans changement du schéma SQL
+ni du contrat API du jeu. Arrêtez le superviseur et ses workers, puis utilisez la
+migration explicite (simulation par défaut) :
+
+```console
+python3 -B scripts/others_control/migrations/migrate-tactical-state.py --config scripts/others_control/manager.toml
+python3 -B scripts/others_control/migrations/migrate-tactical-state.py --config scripts/others_control/manager.toml --apply --backup /chemin/prive/registry-avant-phase3.sqlite3
+```
+
+La sauvegarde SQLite est obligatoire à l'application et ne doit pas déjà exister.
+La migration prend les verrous du superviseur et des flottes, refuse les cycles
+incomplets et commandes incertaines, préserve les défenses déjà validées en phase 2
+et remet en file les seuls blocages `target_installation_not_implemented`.
+Les autres blocages ne sont pas levés. Le runtime accepte uniquement le format 2.
+Un registre neuf ne nécessite aucune migration.
 
 ## Installation et configuration
 
@@ -649,7 +701,7 @@ La régulation est partagée entre les processus utilisant le même registre et 
 
 ### Architecture et tests
 
-Le paquet installable expose trois commandes : `others-control-defense`,
+Le paquet installable expose `others-control` et trois commandes spécialisées : `others-control-defense`,
 `others-control-check` et `others-control-build-depot`. `cli/` construit leurs
 dépendances ; `manager/worker.py` exécute la boucle via le protocole
 `strategies/base.py`. Le superviseur utilise des processus séparés, un registre SQLite et des verrous
@@ -661,10 +713,18 @@ journal même lors d'une interruption pendant une reprise réseau.
 les types spatiaux communs. Son observateur est une interface injectée, sans
 import du journal concret ni des tactiques. `observability/` contient le journal
 spectateur ; `strategies/defense_etoile/` conserve les décisions de formation,
-combat et logistique. Le secteur cible initial reste à implémenter en phase 3.
+combat et logistique. `installation.py` orchestre la préparation et l'acheminement
+initial ; son état est sauvegardé avec les décisions tactiques dans le registre.
 
 La suite Python se lance depuis la racine du projet :
 
 ```console
 python3 -B -m unittest discover -s scripts/others_control/tests -v
 ```
+
+Validation de phase 3 le 7 décembre 2026 : 296 tests Python réussis. Deux workers
+ont également installé deux flottes de test via l'API HTTP de développement,
+avec rappel d'un auxiliaire déployé, déplacements, arrivées, activation de la
+défense et arrêt propre. Les cibles étaient connues des flottes ; les échéances
+des seules actions de test ont été accélérées côté moteur. La clé de test a
+ensuite été révoquée.

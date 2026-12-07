@@ -26,6 +26,7 @@ from others_control.strategies.defense_etoile.depot_logistics import DepotLogist
 from others_control.strategies.defense_etoile.depot_guards import DepotGuardCoordinator
 from others_control.strategies.defense_etoile.depot_defense import DepotDefenseCoordinator
 from others_control.strategies.defense_etoile.relocation import FleetRelocationCoordinator
+from others_control.strategies.defense_etoile.installation import FleetInstallation, InstallationState
 
 
 class DefenseEtoileAttente:
@@ -57,6 +58,7 @@ class DefenseEtoileAttente:
         self.log = logger
         self.now = now or (lambda: datetime.now(timezone.utc))
         self.policy = policy or DefensePolicy()
+        self.installation: InstallationState | None = None
 
         commands = CommandExecutor(api, logger)
         observer = ScoutObserver(api)
@@ -104,6 +106,43 @@ class DefenseEtoileAttente:
             now=self.now,
             policy=logistics_policy,
         )
+
+    def install_at(self, directive_id: str, target: tuple[int, int, int]) -> None:
+        if self.installation is None or self.installation.directive_id != directive_id:
+            self.installation = InstallationState(directive_id, target)
+        elif self.installation.target != target:
+            raise ConfigurationError('La cible persistée ne correspond pas à la directive.')
+
+    @property
+    def installing(self) -> bool:
+        return self.installation is not None and not self.installation.installed
+
+    def _run_installation(self, mother, ships, actions, result):
+        self.installation.current = ship_sector(mother)
+        # Abandonner les anciennes intentions de déplacement, jamais les actions acceptées.
+        if self.relocation.state is not None:
+            self.relocation.cancel()
+        self.depot_defense.destination = None
+        self.depot_defense.hold_until = None
+        reserved = self.depots.reserved_ships(mother['fleetId'])
+        guard_ids = self.guards.reconcile(mother, ships, result, excluded=reserved, allow_assignments=False)
+        self._guard_ships = [s for s in ships if s['id'] in guard_ids]
+        mobile = [s for s in ships if s['id'] not in guard_ids
+                  and s.get('location', {}).get('state') not in {'destroyed', 'removed'}]
+        if mother.get('movement') is None:
+            self.central_defense.configure(mother, ship_sector(mother))
+            self.central_defense.excluded_ship_ids = guard_ids | reserved
+            if self.central_defense.reconcile(result, ships=ships):
+                self.installation.phase = 'defending_during_preparation'
+                return result
+        else:
+            self.central_defense.clear_context()
+        before = result.accepted_commands
+        depot_busy = self.depots.reconcile(mother, mobile, result, allow_new=False) if reserved else False
+        if result.accepted_commands != before:
+            self.installation.phase = 'waiting_tasks'
+            return result
+        return FleetInstallation(self).reconcile(mother, mobile, actions, result, depot_busy=depot_busy)
 
     def log_fleet_summary(self) -> None:
         """Affiche une photographie de la flotte avant la première réconciliation."""
@@ -172,7 +211,7 @@ class DefenseEtoileAttente:
             self.guards.load(fleet_id)
             mothership_movement = optional_mapping(mothership.get("movement"), "ship.movement")
             if (mothership_movement is not None and self.relocation.state is None
-                    and not self.guards.assignments and self.depot_defense.destination is None):
+                    and not self.installing and not self.guards.assignments and self.depot_defense.destination is None):
                 self.central_defense.clear_context()
                 result.add_event_date(
                     mothership_movement.get("arrivalAt"),
@@ -193,6 +232,10 @@ class DefenseEtoileAttente:
 
         mothership_id = require_string(fleet_mothership.get("id"), "mothership.id")
         self._validate_mothership(fleet_mothership, mothership_id)
+        if self.installing:
+            return self._run_installation(fleet_mothership, ships, active_actions, result)
+        if self.installation is not None:
+            self.installation.current = ship_sector(fleet_mothership)
         if self.depot_defense.destination is not None:
             return self._run_depot_defense(fleet_mothership, ships, active_actions, result)
         reserved = self.depots.reserved_ships(fleet_id)
@@ -299,6 +342,8 @@ class DefenseEtoileAttente:
 
     def run_activity_cycle(self) -> CycleResult:
         """Observe les sentinelles en poste sans relancer la maintenance de flotte."""
+        if self.installing:
+            return self.run_cycle()
         result = CycleResult()
         if self.depot_defense.destination is not None:
             ships, actions = self._load_fleet_state(require_string(self.guards.fleet_id, "fleet_id"))

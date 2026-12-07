@@ -307,6 +307,26 @@ class HttpOthersApi:
             self.observer.crafts(ship_id, [body.get("craft")])
         return action
 
+    def recall_auxiliary(self, ship_id: str, auxiliary_id: str, operation_key: str) -> dict[str, Any]:
+        body = self._request(
+            "POST", f"/api/others/ships/{quote(ship_id, safe='')}/auxiliaries/{quote(auxiliary_id, safe='')}/recall",
+            payload={}, idempotency_key=command_idempotency_key("installation-recall", ship_id, auxiliary_id, operation_key),
+        )
+        action = require_mapping(body.get("action"), "action")
+        if self.observer is not None:
+            self.observer.accepted(action, "LOGISTIQUE", f"Rappel de l'auxiliaire {auxiliary_id} vers {ship_id}.")
+        return action
+
+    def cancel_harvest(self, ship_id: str, operation_key: str) -> dict[str, Any]:
+        body = self._request(
+            "DELETE", f"/api/others/ships/{quote(ship_id, safe='')}/harvest",
+            idempotency_key=command_idempotency_key("installation-cancel-harvest", ship_id, operation_key),
+        )
+        action = require_mapping(body.get("action"), "action")
+        if self.observer is not None:
+            self.observer.accepted(action, "MOISSON", f"Interruption de moisson demandée pour {ship_id} ; rappel en cours.")
+        return action
+
     def start_harvest(
         self,
         ship_id: str,
@@ -422,7 +442,7 @@ class HttpOthersApi:
         headers = {
             "Accept": "application/json",
             "Authorization": f"Bearer {self.api_token}",
-            "User-Agent": "von-neumann-others-control/0.2.0",
+            "User-Agent": "von-neumann-others-control/0.3.0",
         }
         data = None
         if payload is not None:
