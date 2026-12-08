@@ -1,0 +1,25 @@
+[Unit]
+Description=Others control HTTP API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ others_control_user }}
+Group={{ others_control_user }}
+ExecStart={{ others_control_root }}/current/venv/bin/others-control-api --config {{ others_control_config_dir }}/manager.toml --api-config {{ others_control_config_dir }}/api.toml
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{ others_control_state_dir }}
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

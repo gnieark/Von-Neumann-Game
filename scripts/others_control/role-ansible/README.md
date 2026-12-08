@@ -1,26 +1,88 @@
 # Rôle Ansible Others control — Debian 13
 
-Ce répertoire réserve l'emplacement du rôle de déploiement prévu en phase 4.
-Les phases 1 à 3 fournissent le paquet, le superviseur, l'installation initiale des flottes et les commandes locales ; ce répertoire n'est pas
-encore un rôle exécutable et ne déploie aucun service.
+Ce rôle installe le paquet Python, Nginx et deux services indépendants :
+`others-control-api` et `others-control-supervisor`. Il cible uniquement Debian 13,
+avec accès SSH et élévation `sudo`. Le contrôleur utilise ansible-core 2.16 minimum.
+Les dépendances Python sont téléchargées sur la VM via pip.
 
-Le rôle ciblera **Debian 13** et devra assurer :
+## Préparation
 
-- L'installation des dépendances système et du paquet dans un environnement Python isolé.
-- La création du compte de service et des répertoires de configuration, d'état et de journaux.
-- La configuration de Nginx et des services systemd de l'API et du superviseur.
-- La fourniture des secrets par le déploiement, sans copie dans le dépôt ni affichage dans les tâches.
-- Une installation et des mises à jour idempotentes, sans réinitialisation des états persistants.
+Construisez le wheel depuis la racine du dépôt :
 
-Les variables seront définies dans `defaults/main.yml`, les tâches dans
-`tasks/main.yml`, les redémarrages dans `handlers/main.yml` et les configurations
-dans `templates/`. Les unités du superviseur et de l'API seront ajoutées lorsque
-l'API HTTP sera implémentée. Le superviseur existe déjà ; son unité devra utiliser
-`KillMode=control-group` et préserver le registre et la clé de chiffrement.
-L'initialisation explicite ne devra jamais être rejouée sur une base existante.
-Une mise à jour depuis la phase 2 devra exécuter la migration explicite des points
-de reprise tactiques, avec sauvegarde et workers arrêtés, avant le redémarrage.
-Les modèles auront une source unique.
+```console
+python3 -m pip wheel --no-deps --wheel-dir /tmp/others-control-dist ./scripts/others_control
+```
 
-Les validations devront couvrir une VM Debian 13 vierge, une seconde exécution
-sans changement et une mise à jour conservant les données.
+Préparez un inventaire :
+
+```ini
+[others_control]
+others-vm ansible_host=192.0.2.10 ansible_user=deploy ansible_ssh_private_key_file=/chemin/local/cle-ssh
+```
+
+Placez les paramètres dans un fichier privé (secret chiffré avec Ansible Vault) :
+
+```yaml
+others_control_wheel: /tmp/others-control-dist/von_neumann_others_control-0.4.0-py3-none-any.whl
+others_control_game_url: https://jeu.example.net
+others_control_server_name: others-control.example.net
+others_control_api_token: CHOISISSEZ_UN_SECRET_ALEATOIRE_D_AU_MOINS_32_CARACTERES
+others_control_tls_certificate: /chemin/local/fullchain.pem
+others_control_tls_private_key: /chemin/local/private.key
+others_control_health_cidrs: ['127.0.0.1/32', '::1/128', '192.0.2.20/32']
+```
+
+Le DNS doit pointer vers la VM et le certificat correspondre au nom choisi.
+Le rôle copie un certificat fourni ; il ne crée ni compte ACME ni renouvellement
+automatique. Rejouez le rôle lors du renouvellement : seul Nginx sera rechargé.
+Ouvrez les ports SSH, 80 et 443 dans le réseau de la VM. Uvicorn écoute uniquement
+sur `127.0.0.1:8801`. Le rôle ne modifie pas le pare-feu de l'hôte.
+
+```console
+ansible-playbook -i /chemin/inventory.ini scripts/others_control/role-ansible/playbook.example.yml --syntax-check
+ansible-playbook -i /chemin/inventory.ini scripts/others_control/role-ansible/playbook.example.yml -e @/chemin/variables-privees.yml --ask-vault-pass
+```
+
+Les autres paramètres figurent dans `defaults/main.yml`. `others_control_api_emitter`
+doit rester stable : il délimite les clés d'idempotence de cet émetteur.
+
+## Données et mises à jour
+
+Les répertoires par défaut sont `/opt/others-control/releases/<sha256-du-wheel>`,
+`/etc/others-control` et `/var/lib/others-control`. Le lien `current` sélectionne
+la version active. Une version est installée avant d'arrêter les anciens services ;
+le lien est changé après leur arrêt. Le registre est initialisé uniquement s'il
+n'existe pas. Une clé de chiffrement manquante sur un registre existant provoque
+un refus : elle ne sera jamais régénérée silencieusement.
+
+Les unités, configurations et proxy ont une seule source dans `templates/`.
+Une seconde exécution avec les mêmes entrées ne réinstalle pas le wheel et ne
+redémarre pas les contrôleurs. La rotation du secret entrant redémarre seulement
+l'API ; les paramètres communs ou une nouvelle version arrêtent les services
+concernés avant leur redémarrage. `KillMode=control-group` couvre les processus
+de flottes et les états tactiques restent conservés.
+
+Depuis la phase 3, aucune migration de données n'est nécessaire. Pour un registre
+de phase 2, activez explicitement `others_control_migrate_phase2: true` lors de la
+mise à jour : le module de migration du paquet crée une sauvegarde SQLite dans le
+répertoire d'état et refuse les commandes incertaines ou cycles incomplets.
+`check-state` vérifie le format canonique avant le démarrage. Sauvegardez le
+registre et, séparément, sa clé `secrets.key`.
+
+Une interruption pendant une mutation peut laisser une flotte en `blocked` pour
+réconciliation. Une mise à jour conserve ce blocage sans forcer une réémission.
+
+## Validation sur la VM à préparer
+
+La syntaxe du rôle, le rendu des modèles et les tests applicatifs sont vérifiables
+localement. La validation réelle reste à effectuer sur une **VM Debian 13 vierge** :
+
+1. Jouez le rôle et vérifiez `systemctl status others-control-api others-control-supervisor nginx`.
+2. Vérifiez HTTPS, le refus sans authentification, puis soumission, suivi et arrêt d'une flotte de test.
+3. Vérifiez `/health/ready` depuis un réseau autorisé, et son refus depuis un autre réseau.
+4. Rejouez exactement le rôle : aucune modification ni redémarrage applicatif attendu.
+5. Redémarrez seulement l'API pendant une défense : le PID du worker doit rester inchangé.
+6. Déployez un nouveau wheel, puis vérifiez la conservation des directives, de la clé et des états.
+
+Le mode `--check` ne remplace pas ces vérifications : une première installation
+a besoin du virtualenv et du registre que ce mode ne crée pas.

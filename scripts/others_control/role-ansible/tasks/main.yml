@@ -1,0 +1,293 @@
+---
+- name: Vérifier Debian 13 et les paramètres obligatoires
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Debian'
+      - ansible_facts.distribution_major_version == '13'
+      - others_control_wheel | length > 0
+      - others_control_game_url is match('^https?://[^\s";]+$')
+      - others_control_server_name is match('^[a-zA-Z0-9][a-zA-Z0-9.-]+$')
+      - others_control_tls_certificate | length > 0
+      - others_control_tls_private_key | length > 0
+      - others_control_user is match('^[a-z_][a-z0-9_-]*$')
+      - others_control_root is match('^/[a-zA-Z0-9/_-]+$')
+      - others_control_config_dir is match('^/[a-zA-Z0-9/_-]+$')
+      - others_control_state_dir is match('^/[a-zA-Z0-9/_-]+$')
+      - others_control_api_port | int >= 1024
+      - others_control_api_port | int <= 65535
+      - others_control_health_cidrs | length > 0
+
+- name: Vérifier le secret entrant
+  ansible.builtin.assert:
+    that:
+      - others_control_api_token is match('^[!-~]{32,4096}$')
+  no_log: true
+
+- name: Vérifier la syntaxe des réseaux de supervision
+  ansible.builtin.assert:
+    that: item is match('^[0-9a-fA-F.:]+(/[0-9]{1,3})?$')
+  loop: '{{ others_control_health_cidrs }}'
+
+- name: Installer les dépendances Debian
+  ansible.builtin.apt:
+    name: [python3, python3-venv, nginx, ca-certificates]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Créer le groupe de service
+  ansible.builtin.group:
+    name: '{{ others_control_user }}'
+    system: true
+
+- name: Créer le compte de service
+  ansible.builtin.user:
+    name: '{{ others_control_user }}'
+    group: '{{ others_control_user }}'
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: Créer les répertoires de programme et configuration
+  ansible.builtin.file:
+    path: '{{ item }}'
+    state: directory
+    owner: root
+    group: '{{ others_control_user }}'
+    mode: '0750'
+  loop:
+    - '{{ others_control_root }}'
+    - '{{ others_control_root }}/releases'
+    - '{{ others_control_config_dir }}'
+    - '{{ others_control_config_dir }}/tls'
+
+- name: Créer le répertoire persistant
+  ansible.builtin.file:
+    path: '{{ others_control_state_dir }}'
+    state: directory
+    owner: '{{ others_control_user }}'
+    group: '{{ others_control_user }}'
+    mode: '0700'
+
+- name: Empreinte du paquet local
+  ansible.builtin.stat:
+    path: '{{ others_control_wheel }}'
+    checksum_algorithm: sha256
+  delegate_to: localhost
+  become: false
+  register: others_control_artifact
+
+- name: Vérifier le wheel
+  ansible.builtin.assert:
+    that:
+      - others_control_artifact.stat.exists
+      - others_control_wheel is match('.*\.whl$')
+
+- name: Définir le répertoire de version
+  ansible.builtin.set_fact:
+    others_control_release: '{{ others_control_root }}/releases/{{ others_control_artifact.stat.checksum }}'
+
+- name: Créer le répertoire de version
+  ansible.builtin.file:
+    path: '{{ others_control_release }}'
+    state: directory
+    mode: '0755'
+
+- name: Copier le wheel
+  ansible.builtin.copy:
+    src: '{{ others_control_wheel }}'
+    dest: '{{ others_control_release }}/{{ others_control_wheel | basename }}'
+    mode: '0644'
+
+- name: Créer l'environnement Python
+  ansible.builtin.command:
+    argv: [python3, -m, venv, '{{ others_control_release }}/venv']
+    creates: '{{ others_control_release }}/venv/bin/python'
+
+- name: Installer la version et ses dépendances une seule fois
+  ansible.builtin.command:
+    argv:
+      - '{{ others_control_release }}/venv/bin/python'
+      - -m
+      - pip
+      - install
+      - '{{ others_control_release }}/{{ others_control_wheel | basename }}'
+    creates: '{{ others_control_release }}/installed'
+  register: others_control_pip
+
+- name: Marquer l'installation réussie
+  ansible.builtin.copy:
+    content: '{{ others_control_artifact.stat.checksum }}'
+    dest: '{{ others_control_release }}/installed'
+    mode: '0644'
+
+- name: Lire la version active
+  ansible.builtin.stat:
+    path: '{{ others_control_root }}/current'
+    follow: false
+  register: others_control_current
+
+- name: Installer les configurations
+  ansible.builtin.template:
+    src: '{{ item }}.j2'
+    dest: '{{ others_control_config_dir }}/{{ item }}'
+    owner: root
+    group: '{{ others_control_user }}'
+    mode: '0640'
+  loop: [manager.toml, api.toml]
+  register: others_control_configuration
+
+- name: Installer le secret d'authentification
+  ansible.builtin.copy:
+    content: |
+      {{ others_control_api_token }}
+    dest: '{{ others_control_config_dir }}/api.token'
+    owner: '{{ others_control_user }}'
+    group: '{{ others_control_user }}'
+    mode: '0600'
+  no_log: true
+  register: others_control_token
+
+- name: Installer le certificat TLS
+  ansible.builtin.copy:
+    src: '{{ others_control_tls_certificate }}'
+    dest: '{{ others_control_config_dir }}/tls/fullchain.pem'
+    mode: '0644'
+  notify: Recharger nginx
+
+- name: Installer la clé TLS
+  ansible.builtin.copy:
+    src: '{{ others_control_tls_private_key }}'
+    dest: '{{ others_control_config_dir }}/tls/private.key'
+    mode: '0600'
+  no_log: true
+  notify: Recharger nginx
+
+- name: Installer les unités systemd
+  ansible.builtin.template:
+    src: '{{ item }}.service.j2'
+    dest: '/etc/systemd/system/{{ item }}.service'
+    mode: '0644'
+  loop: [others-control-api, others-control-supervisor]
+  register: others_control_units
+
+- name: Recenser les services existants
+  ansible.builtin.service_facts:
+
+- name: Lire la compatibilité des états avant la bascule
+  ansible.builtin.command:
+    argv: ['{{ others_control_release }}/venv/bin/others-control', --config, '{{ others_control_config_dir }}/manager.toml', check-state]
+  become_user: '{{ others_control_user }}'
+  register: others_control_preflight
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Déterminer si la mise à jour nécessite un arrêt
+  ansible.builtin.set_fact:
+    others_control_restart: >-
+      {{ (others_control_current.stat.lnk_source | default('')) != others_control_release
+         or others_control_configuration.results[0].changed or others_control_units.results[1].changed
+         or others_control_preflight.rc != 0 }}
+    others_control_restart_api: >-
+      {{ (others_control_current.stat.lnk_source | default('')) != others_control_release
+         or others_control_configuration.changed or others_control_token.changed or others_control_units.results[0].changed
+         or others_control_preflight.rc != 0 }}
+
+- name: Arrêter les anciens processus avant changement de version
+  ansible.builtin.systemd_service:
+    name: '{{ item }}'
+    state: stopped
+  when:
+    - (others_control_restart_api if item == 'others-control-api' else others_control_restart) | bool
+    - (item ~ '.service') in ansible_facts.services
+  loop: [others-control-api, others-control-supervisor]
+
+- name: Activer la version préparée
+  ansible.builtin.file:
+    src: '{{ others_control_release }}'
+    dest: '{{ others_control_root }}/current'
+    state: link
+
+- name: Lire la présence du registre et de la clé
+  ansible.builtin.stat:
+    path: '{{ item }}'
+  loop:
+    - '{{ others_control_state_dir }}/registry.sqlite3'
+    - '{{ others_control_config_dir }}/secrets.key'
+  register: others_control_existing
+
+- name: Refuser la régénération d'une clé perdue
+  ansible.builtin.assert:
+    that: not others_control_existing.results[0].stat.exists or others_control_existing.results[1].stat.exists
+    fail_msg: 'Le registre existe sans sa clé : restaurez la clé originale avant de poursuivre.'
+
+- name: Créer explicitement la clé de chiffrement initiale
+  ansible.builtin.command:
+    argv: ['{{ others_control_release }}/venv/bin/others-control', --config, '{{ others_control_config_dir }}/manager.toml', keygen]
+    creates: '{{ others_control_config_dir }}/secrets.key'
+  no_log: true
+
+- name: Protéger la clé de chiffrement
+  ansible.builtin.file:
+    path: '{{ others_control_config_dir }}/secrets.key'
+    owner: '{{ others_control_user }}'
+    group: '{{ others_control_user }}'
+    mode: '0600'
+
+- name: Initialiser explicitement le registre neuf
+  ansible.builtin.command:
+    argv: ['{{ others_control_release }}/venv/bin/others-control', --config, '{{ others_control_config_dir }}/manager.toml', init]
+    creates: '{{ others_control_state_dir }}/registry.sqlite3'
+  become_user: '{{ others_control_user }}'
+
+- name: Migrer explicitement les états de phase 2 si demandé
+  ansible.builtin.command:
+    argv:
+      - '{{ others_control_release }}/venv/bin/python'
+      - -m
+      - others_control.state.migration
+      - --config
+      - '{{ others_control_config_dir }}/manager.toml'
+      - --apply
+      - --backup
+      - '{{ others_control_state_dir }}/before-phase3-{{ ansible_facts.date_time.epoch }}.sqlite3'
+  become_user: '{{ others_control_user }}'
+  when: others_control_migrate_phase2 | bool and others_control_restart | bool
+  register: others_control_migration
+  changed_when: (others_control_migration.stdout | from_json).snapshots > 0 or (others_control_migration.stdout | from_json).unblockedDirectives > 0
+
+- name: Vérifier le registre avec la nouvelle version
+  ansible.builtin.command:
+    argv: ['{{ others_control_release }}/venv/bin/others-control', --config, '{{ others_control_config_dir }}/manager.toml', check-state]
+  become_user: '{{ others_control_user }}'
+  changed_when: false
+  no_log: true
+
+- name: Installer le frontal nginx
+  ansible.builtin.template:
+    src: nginx.conf.j2
+    dest: /etc/nginx/conf.d/others-control.conf
+    mode: '0644'
+  notify: Recharger nginx
+
+- name: Vérifier toute la configuration nginx
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Activer les services
+  ansible.builtin.systemd_service:
+    name: '{{ item }}'
+    daemon_reload: '{{ others_control_units.changed }}'
+    enabled: true
+    state: started
+  loop: [others-control-supervisor, others-control-api, nginx]
+
+- name: Attendre la disponibilité du gestionnaire
+  ansible.builtin.uri:
+    url: 'http://127.0.0.1:{{ others_control_api_port }}/health/ready'
+    status_code: 200
+  register: others_control_ready
+  until: others_control_ready.status == 200
+  retries: 10
+  delay: 2

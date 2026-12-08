@@ -1,9 +1,88 @@
 # Others control
 
-Paquet Python de pilotage des flottes Others. Les phases 1 à 3 fournissent le
+Paquet Python de pilotage des flottes Others. Les phases 1 à 4 fournissent le
 client du jeu, la défense étoile, le registre SQLite, les points de reprise et le
-superviseur de plusieurs flottes. L'administration est actuellement locale :
-le serveur REST et le rôle Ansible exécutable viennent en phase 4.
+superviseur de plusieurs flottes, une API REST et un rôle Ansible Debian 13.
+L'intégration de l'envoi automatique des directives par le jeu PHP reste en phase 5.
+
+## API HTTP et déploiement — phase 4
+
+L'application FastAPI/Uvicorn reçoit les ordres ; le superviseur reste un processus
+indépendant. Redémarrer l'API ne redémarre pas les flottes. Le contrat dédié est
+[`docs/openapi-others-control.yaml`](../../docs/openapi-others-control.yaml), version
+publique commune **157**, avec préfixe de protocole `/v1`.
+
+Copiez `api.example.toml` et fournissez un `token_file` distinct de la clé Others et
+de la clé Fernet. Ce fichier doit appartenir au compte de service, être en `0600`
+et contenir un secret ASCII aléatoire de 32 à 4096 caractères sans espace. Il est lu
+au démarrage ; sa rotation nécessite un redémarrage de l'API. Les valeurs des
+secrets ne sont jamais passées en arguments des services.
+
+```console
+others-control-api --config /etc/others-control/manager.toml --api-config /etc/others-control/api.toml
+others-control --config /etc/others-control/manager.toml supervise
+```
+
+Le serveur écoute uniquement sur `127.0.0.1:8801` (port configurable). Le rôle
+[`role-ansible`](role-ansible/README.md) fournit le frontal Nginx HTTPS, les deux
+unités systemd et l'installation sur Debian 13. Le certificat est fourni par
+l'exploitant. Les sources uniques des modèles sont dans `role-ansible/templates/`.
+La validation sur une VM vierge, le second passage et la mise à jour restent à
+effectuer sur la VM à préparer.
+
+| Route | Réponse |
+| --- | --- |
+| `POST /v1/directives` | `202` après persistance ; `200` pour une répétition identique. Header `Idempotency-Key` obligatoire. |
+| `GET /v1/directives/{directiveId}` | État, phase, cible, secteur courant relatifs, dates Unix UTC, prochain essai et erreur éventuelle. |
+| `GET /v1/directives?fleetId=…&limit=100&offset=0` | Liste paginée, avec `nextOffset`. |
+| `POST /v1/directives/{directiveId}/stop` | `202` pendant l'arrêt, `200` si déjà terminal. |
+| `GET /health/live` | Le serveur HTTP répond. |
+| `GET /health/ready` | Registre lisible et superviseur actif avec heartbeat de moins de 15 secondes ; sinon `503`. |
+
+Les routes métier exigent `Authorization: Bearer <secret entrant>`. Le JSON de
+directive conserve les quatre champs `apiKey`, `fleetId`, `type`, `targetSector`.
+Le bearer entrant ne remplace jamais `apiKey`. La stratégie disponible est
+`defense_etoile`, les coordonnées sont dans `owner_home` et respectent la parité FCC.
+Les champs inconnus, conversions implicites et formats alternatifs sont rejetés.
+Une réponse `202` ne valide ni les accès à la flotte ni son arrivée : le worker
+s'en charge. Les conflits donnent `409`, les données invalides `422`, une file
+pleine ou un registre indisponible `503`. Les erreurs ne restituent jamais le corps
+entrant. La limite de corps est 64 Kio ; aucun corps ni header d'authentification
+n'est journalisé par l'application ou le proxy fourni.
+
+Les routes de santé acceptent uniquement les connexions locales côté Uvicorn.
+Nginx filtre les adresses de supervision autorisées ; aucun header transmis par
+le client ne permet de contourner ce filtre. La disponibilité du jeu est sondée
+sans secret sur `/api/version` toutes les 30 secondes (`unknown`, `available`,
+`unavailable`) et reste informative : son indisponibilité n'empêche pas l'admission.
+Le superviseur publie `supervisor.json` dans le répertoire du registre, sans nouveau
+schéma SQL. Le contrôle vérifie aussi son verrou, pas seulement la date du fichier.
+
+Exemple sans secret dans les arguments : préparez un fichier privé contenant
+les headers `Authorization`, `Idempotency-Key` et `Content-Type: application/json`,
+et un JSON privé de directive, tous deux en `0600`, puis :
+
+```console
+curl --header @/chemin/prive/headers.txt --data-binary @/chemin/prive/directive.json https://others-control.example.net/v1/directives
+```
+
+Le contrat peut être exporté en JSON sans démarrer le service ni ouvrir le registre :
+
+```console
+others-control-api --config scripts/others_control/manager.example.toml --api-config scripts/others_control/api.example.toml --export-openapi
+```
+
+Les tests HTTP requièrent les extras de développement : `pip install -e './scripts/others_control[test]'`.
+Ils vérifient également que le document OpenAPI versionné correspond au contrat
+généré par l'application. `others-control check-state` valide les états existants
+avant une mise à jour, sans transformation implicite.
+
+Validation locale de phase 4 le 8 décembre 2026 : 306 tests Python et 4 868 tests
+PHP API réussis ; paquet installé hors dépôt ; test HTTPS derrière Nginx sur des
+ports temporaires ; unités rendues vérifiées avec `systemd-analyze verify` ;
+syntaxe Ansible et second rendu des modèles sans changement. Aucun service n'a
+été installé sur l'hôte de développement. Le déploiement complet et l'idempotence
+du rôle sur Debian 13 restent à valider sur la VM dédiée.
 
 `defense_etoile` prépare et achemine maintenant la flotte vers le secteur initial
 demandé, puis active la défense habituelle. Les déménagements autonomes restent
@@ -701,7 +780,7 @@ La régulation est partagée entre les processus utilisant le même registre et 
 
 ### Architecture et tests
 
-Le paquet installable expose `others-control` et trois commandes spécialisées : `others-control-defense`,
+Le paquet installable expose `others-control`, `others-control-api` et trois commandes spécialisées : `others-control-defense`,
 `others-control-check` et `others-control-build-depot`. `cli/` construit leurs
 dépendances ; `manager/worker.py` exécute la boucle via le protocole
 `strategies/base.py`. Le superviseur utilise des processus séparés, un registre SQLite et des verrous

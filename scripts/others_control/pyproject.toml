@@ -4,13 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "von-neumann-others-control"
-version = "0.3.0"
+version = "0.4.0"
 description = "Contrôleurs de flottes Others pour Von Neumann Game"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["cryptography>=43"]
+dependencies = ["cryptography>=43", "fastapi>=0.115,<1", "uvicorn>=0.30,<1", "pydantic>=2.9,<3"]
+
+[project.optional-dependencies]
+test = ["httpx>=0.27,<1", "PyYAML>=6,<7"]
 
 [project.scripts]
+others-control-api = "others_control.cli.api:main"
 others-control = "others_control.cli.manager:main"
 others-control-defense = "others_control.cli.defense:main"
 others-control-check = "others_control.cli.connection:main"

@@ -2,6 +2,13 @@
 
 Toutes les modifications notables de Von Neumann Game seront documentées ici, avec une attention particulière aux changements qui peuvent impacter les frontends et les intégrations API.
 
+## 2026-12-08
+
+### Added
+
+- API **v157** : contrat dédié `docs/openapi-others-control.yaml` pour le gestionnaire Python. Admission REST durable et idempotente, suivi paginé, arrêt, authentification entrante distincte des clés Others, validation stricte et réponses sans secrets. Routes de santé avec heartbeat et verrou du superviseur, disponibilité du jeu informative. Les contrats du jeu et leur exemple de version partagent la version 157 ; leurs routes métier restent inchangées.
+- Others control, phase 4 : paquet 0.4.0, serveur FastAPI/Uvicorn indépendant du superviseur, unités systemd, Nginx HTTPS et rôle Ansible Debian 13. Installation par wheel, conservation du registre et de la clé, contrôle des états et migration explicite de phase 2 sur demande. Tests HTTP et modèles de déploiement ; validation d'installation, idempotence et mise à jour sur VM vierge à réaliser lorsque la VM sera disponible.
+
 ## 2026-12-07
 
 ### Added

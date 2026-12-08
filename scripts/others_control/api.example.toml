@@ -1,0 +1,3 @@
+token_file = "/etc/others-control/api.token"
+port = 8801
+emitter = "game"

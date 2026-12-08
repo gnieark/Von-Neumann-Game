@@ -1,0 +1,33 @@
+server {
+    listen 80;
+    server_name {{ others_control_server_name }};
+    return 308 https://{{ others_control_server_name }}$request_uri;
+}
+server {
+    listen 443 ssl;
+    server_name {{ others_control_server_name }};
+    ssl_certificate {{ others_control_config_dir }}/tls/fullchain.pem;
+    ssl_certificate_key {{ others_control_config_dir }}/tls/private.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    client_max_body_size 64k;
+    client_body_buffer_size 64k;
+    client_body_timeout 10s;
+    access_log off;
+    location /v1/ {
+        proxy_pass http://127.0.0.1:{{ others_control_api_port }};
+        proxy_set_header Host $host;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header X-Forwarded-For "";
+        proxy_read_timeout 30s;
+        proxy_send_timeout 30s;
+    }
+    location /health/ {
+{% for cidr in others_control_health_cidrs %}
+        allow {{ cidr }};
+{% endfor %}
+        deny all;
+        proxy_pass http://127.0.0.1:{{ others_control_api_port }};
+        proxy_set_header X-Forwarded-For "";
+    }
+    location / { return 404; }
+}

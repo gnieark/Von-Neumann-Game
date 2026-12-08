@@ -1,0 +1,762 @@
+openapi: 3.1.0
+info:
+  title: Others fleet control
+  version: '157'
+  description: Gestionnaire Python sur un hôte distinct. /v1 est le protocole de contrôle
+    ; info.version suit la version publique commune. 202 confirme uniquement la persistance.
+    Une répétition identique retourne 200 avec la même directive ; un contenu différent
+    ou une flotte déjà réservée retourne 409. apiKey ne figure jamais dans les réponses.
+    Les coordonnées sont relatives au secteur d’origine du propriétaire Others. Dates
+    Unix UTC. Les routes de santé sont réservées au réseau d’exploitation. La disponibilité
+    du jeu est informative, son interruption n’empêche pas l’admission durable. Corps
+    JSON limité à 65536 octets. Un arrêt attend la fin du worker et ne retire pas
+    les actions déjà acceptées par le jeu.
+paths:
+  /v1/directives:
+    post:
+      summary: Submit
+      operationId: submitDirective
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DirectiveInput'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Directive'
+          headers:
+            Location:
+              description: URL relative de suivi de la directive.
+              schema:
+                type: string
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Not Found
+        '405':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Method Not Allowed
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Conflict
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Content Too Large
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unsupported Media Type
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unprocessable Content
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Service Unavailable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Internal Server Error
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Directive'
+          description: OK
+      security:
+      - GameBearer: []
+    get:
+      summary: Listing
+      operationId: listDirectives
+      parameters:
+      - name: fleetId
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^fleet_[A-Za-z0-9_-]{1,100}$
+          - type: 'null'
+          title: Fleetid
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirectivePage'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Not Found
+        '405':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Method Not Allowed
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Conflict
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Content Too Large
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unsupported Media Type
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unprocessable Content
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Service Unavailable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Internal Server Error
+      security:
+      - GameBearer: []
+  /v1/directives/{directiveId}:
+    get:
+      summary: Show
+      operationId: getDirective
+      parameters:
+      - name: directiveId
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Directiveid
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Directive'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Not Found
+        '405':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Method Not Allowed
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Conflict
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Content Too Large
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unsupported Media Type
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unprocessable Content
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Service Unavailable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Internal Server Error
+      security:
+      - GameBearer: []
+  /v1/directives/{directiveId}/stop:
+    post:
+      summary: Stop
+      operationId: stopDirective
+      parameters:
+      - name: directiveId
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Directiveid
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Directive'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Not Found
+        '405':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Method Not Allowed
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Conflict
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Content Too Large
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unsupported Media Type
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unprocessable Content
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Service Unavailable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Internal Server Error
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Directive'
+          description: OK
+      security:
+      - GameBearer: []
+  /health/live:
+    get:
+      summary: Live
+      operationId: liveness
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Live'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method Not Allowed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: Content Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
+          description: Unsupported Media Type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Unprocessable Content
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security: []
+  /health/ready:
+    get:
+      summary: Ready
+      operationId: readiness
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ready'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method Not Allowed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: Content Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
+          description: Unsupported Media Type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Unprocessable Content
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ready'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security: []
+components:
+  schemas:
+    Directive:
+      properties:
+        directiveId:
+          type: string
+          title: Directiveid
+        fleetId:
+          type: string
+          title: Fleetid
+        type:
+          type: string
+          const: defense_etoile
+          title: Type
+        status:
+          type: string
+          enum:
+          - queued
+          - starting
+          - running
+          - retry_wait
+          - blocked
+          - stopping
+          - stopped
+          - failed
+          - succeeded
+          title: Status
+        phase:
+          type: string
+          title: Phase
+        targetSector:
+          $ref: '#/components/schemas/Sector'
+        currentSector:
+          anyOf:
+          - $ref: '#/components/schemas/Sector'
+          - type: 'null'
+        stopRequested:
+          type: boolean
+          title: Stoprequested
+        createdAt:
+          type: number
+          title: Createdat
+          description: Unix timestamp in seconds, UTC.
+        updatedAt:
+          type: number
+          title: Updatedat
+        heartbeatAt:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Heartbeatat
+        progressAt:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Progressat
+        nextRetryAt:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Nextretryat
+        attempts:
+          type: integer
+          title: Attempts
+        error:
+          anyOf:
+          - $ref: '#/components/schemas/ErrorDetail'
+          - type: 'null'
+      additionalProperties: false
+      type: object
+      required:
+      - directiveId
+      - fleetId
+      - type
+      - status
+      - phase
+      - targetSector
+      - currentSector
+      - stopRequested
+      - createdAt
+      - updatedAt
+      - heartbeatAt
+      - progressAt
+      - nextRetryAt
+      - attempts
+      - error
+      title: Directive
+    DirectiveInput:
+      properties:
+        apiKey:
+          type: string
+          maxLength: 4096
+          minLength: 1
+          format: password
+          title: Apikey
+          writeOnly: true
+        fleetId:
+          type: string
+          pattern: ^fleet_[A-Za-z0-9_-]{1,100}$
+          title: Fleetid
+        type:
+          type: string
+          const: defense_etoile
+          title: Type
+        targetSector:
+          $ref: '#/components/schemas/Sector'
+      additionalProperties: false
+      type: object
+      required:
+      - apiKey
+      - fleetId
+      - type
+      - targetSector
+      title: DirectiveInput
+    DirectivePage:
+      properties:
+        directives:
+          items:
+            $ref: '#/components/schemas/Directive'
+          type: array
+          title: Directives
+        nextOffset:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Nextoffset
+      additionalProperties: false
+      type: object
+      required:
+      - directives
+      - nextOffset
+      title: DirectivePage
+    ErrorDetail:
+      properties:
+        code:
+          type: string
+          title: Code
+        message:
+          type: string
+          title: Message
+      additionalProperties: false
+      type: object
+      required:
+      - code
+      - message
+      title: ErrorDetail
+    ErrorResponse:
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorDetail'
+      additionalProperties: false
+      type: object
+      required:
+      - error
+      title: ErrorResponse
+    Live:
+      properties:
+        status:
+          type: string
+          const: alive
+          title: Status
+          default: alive
+      additionalProperties: false
+      type: object
+      title: Live
+    Ready:
+      properties:
+        ready:
+          type: boolean
+          title: Ready
+        registry:
+          type: string
+          enum:
+          - available
+          - unavailable
+          title: Registry
+        supervisor:
+          type: string
+          enum:
+          - recent
+          - unavailable
+          title: Supervisor
+        game:
+          type: string
+          enum:
+          - unknown
+          - available
+          - unavailable
+          title: Game
+      additionalProperties: false
+      type: object
+      required:
+      - ready
+      - registry
+      - supervisor
+      - game
+      title: Ready
+    Relative:
+      properties:
+        x:
+          type: integer
+          maximum: 2147483647.0
+          minimum: -2147483647.0
+          title: X
+        y:
+          type: integer
+          maximum: 2147483647.0
+          minimum: -2147483647.0
+          title: Y
+        z:
+          type: integer
+          maximum: 2147483647.0
+          minimum: -2147483647.0
+          title: Z
+      additionalProperties: false
+      type: object
+      required:
+      - x
+      - y
+      - z
+      title: Relative
+    Sector:
+      properties:
+        frame:
+          type: string
+          const: owner_home
+          title: Frame
+        relative:
+          $ref: '#/components/schemas/Relative'
+      additionalProperties: false
+      type: object
+      required:
+      - frame
+      - relative
+      title: Sector
+  securitySchemes:
+    GameBearer:
+      type: http
+      scheme: bearer
+      description: Secret du jeu vers le gestionnaire, distinct de apiKey.

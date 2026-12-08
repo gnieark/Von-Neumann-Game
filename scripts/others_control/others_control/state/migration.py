@@ -55,3 +55,27 @@ def migrate(settings, *, apply=False, backup=None):
             db.execute("""UPDATE directives SET status='queued',phase='preparing',run_id=NULL,pid=NULL,outcome=NULL,
                           next_retry_at=0 WHERE status='blocked' AND phase='target_installation_not_implemented'""")
         return {'apply': apply, 'snapshots': len(updates), 'unblockedDirectives': blocked}
+
+
+def main():
+    import argparse
+    from pathlib import Path
+    import sys
+    from others_control.manager.settings import load_settings
+    parser = argparse.ArgumentParser(description='Migration explicite des états tactiques, hors exécution.')
+    parser.add_argument('--config', type=Path, required=True)
+    parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--backup', type=Path)
+    args = parser.parse_args()
+    try:
+        print(json.dumps(migrate(load_settings(args.config), apply=args.apply, backup=args.backup)))
+        return 0
+    except ManagerError as error:
+        print(error.code, file=sys.stderr)
+    except (OSError, sqlite3.Error):
+        print('Migration impossible : vérifiez les chemins, droits et sauvegardes.', file=sys.stderr)
+    return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

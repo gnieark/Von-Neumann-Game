@@ -1,0 +1,26 @@
+[Unit]
+Description=Others control fleet supervisor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ others_control_user }}
+Group={{ others_control_user }}
+ExecStart={{ others_control_root }}/current/venv/bin/others-control --config {{ others_control_config_dir }}/manager.toml supervise
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec={{ (others_control_stop_grace | float + 15) | int }}
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{ others_control_state_dir }}
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

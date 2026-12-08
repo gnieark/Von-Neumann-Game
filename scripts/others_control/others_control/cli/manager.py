@@ -1,4 +1,4 @@
-"""Administration locale du gestionnaire (l'API HTTP viendra en phase 4)."""
+"""Administration locale du registre et du superviseur Others."""
 
 import argparse
 import json
@@ -19,6 +19,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest='command', required=True)
     commands.add_parser('keygen', help='Créer la clé locale, sans écrasement')
     commands.add_parser('init', help='Initialiser explicitement un registre neuf')
+    commands.add_parser('check-state', help='Vérifier le format canonique des états persistants, sans les modifier')
     submit = commands.add_parser('submit')
     submit.add_argument('--file', type=Path, help='JSON de directive ; entrée standard par défaut')
     submit.add_argument('--idempotency-key', required=True)
@@ -45,7 +46,13 @@ def main(argv=None):
             print('Registre initialisé.')
             return 0
         repo = Repository(settings)
-        if args.command == 'submit':
+        if args.command == 'check-state':
+            from others_control.state.tactical import decode, validate_snapshot
+            with repo.connect() as db:
+                for row in db.execute('SELECT snapshot FROM fleet_state WHERE snapshot IS NOT NULL'):
+                    validate_snapshot(decode(json.loads(row['snapshot'])))
+            result = {'valid': True}
+        elif args.command == 'submit':
             if args.file:
                 with args.file.open() as stream:
                     raw = stream.read(65537)
@@ -70,6 +77,6 @@ def main(argv=None):
     except ManagerError as error:
         print(f'Gestionnaire : {error.code}', file=sys.stderr)
         return 1
-    except (OSError, sqlite3.Error, ValueError, KeyError):
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError):
         print('Configuration, registre ou données invalides ; aucun secret affiché.', file=sys.stderr)
         return 1

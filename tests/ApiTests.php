@@ -570,6 +570,7 @@ $test->assert(is_string($openApi) && str_contains($openApi, '/api/probe/{probeId
 $test->assert(is_string($openApi) && str_contains($openApi, '/api/probe/{probeId}/mannies/{mannyId}/ignite_missile:'), 'main OpenAPI document exposes the canonical Manny missile endpoint');
 $openApiDocument = is_string($openApi) ? yaml_parse($openApi) : false;
 $openApiOthersDocument = is_string($openApiOthers) ? yaml_parse($openApiOthers) : false;
+$openApiOthersControlDocument = yaml_parse_file($root . '/docs/openapi-others-control.yaml');
 $documentedProbeImprovementIds = is_array($openApiDocument)
     ? ($openApiDocument['components']['schemas']['ProbeImprovement']['properties']['id']['enum'] ?? [])
     : [];
@@ -4852,9 +4853,11 @@ $test->assertEquals(404, $missingDefaultProbe->status, 'PATCH /api/probe/{probeI
 
 $apiVersion = $kernel->handle('GET', '/api/version');
 $test->assertEquals(200, $apiVersion->status, 'GET /api/version is public');
-$test->assertEquals(156, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
+$test->assertEquals(157, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
 $test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiDocument['info']['version'] ?? null, 'main OpenAPI version matches the public API version');
 $test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiOthersDocument['info']['version'] ?? null, 'Others OpenAPI version matches the public API version');
+$test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiOthersControlDocument['info']['version'] ?? null, 'Others control OpenAPI version matches the public API version');
+$test->assert(isset($openApiOthersControlDocument['paths']['/v1/directives']['post']), 'Others control documents directive admission on its dedicated host');
 $test->assertEquals(['active', 'inactive'], $openApiDocument['components']['schemas']['MannyProbeInspectionReport']['properties']['activityStatus']['enum'] ?? null, 'inspection report contract exposes only binary owner activity');
 $test->assertEquals(false, $openApiDocument['components']['schemas']['MannyProbeInspectionReport']['additionalProperties'] ?? null, 'inspection report schema rejects extra private fields');
 $test->assertEquals(['target_unavailable', 'technical_failure'], $openApiDocument['components']['schemas']['MannyProbeInspectionTask']['properties']['failureReason']['enum'] ?? null, 'OpenAPI includes abandoned technical inspection failure');

@@ -1,0 +1,3 @@
+token_file = {{ (others_control_config_dir ~ '/api.token') | to_json }}
+port = {{ others_control_api_port | int }}
+emitter = {{ others_control_api_emitter | to_json }}

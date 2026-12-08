@@ -10,6 +10,7 @@ from .errors import ManagerError
 from .locks import ProcessLock
 from .repository import Repository
 from .runtime import run_directive
+from .health import publish
 
 
 class Supervisor:
@@ -95,8 +96,12 @@ class Supervisor:
                 for sig in (signal.SIGTERM, signal.SIGINT):
                     previous[sig] = signal.signal(sig, lambda *_: setattr(self, 'stopping', True))
             try:
+                heartbeat_at = 0.0
                 while not self.stopping:
                     self.tick(only=only, once=once)
+                    if time.monotonic() - heartbeat_at >= 2:
+                        publish(self.settings)
+                        heartbeat_at = time.monotonic()
                     if only is not None and not self.children:
                         row = self.repo.get(only)
                         if row['status'] in {'stopped', 'failed', 'succeeded', 'blocked'}:

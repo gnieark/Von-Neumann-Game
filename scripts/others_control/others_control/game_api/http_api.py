@@ -442,7 +442,7 @@ class HttpOthersApi:
         headers = {
             "Accept": "application/json",
             "Authorization": f"Bearer {self.api_token}",
-            "User-Agent": "von-neumann-others-control/0.3.0",
+            "User-Agent": "von-neumann-others-control/0.4.0",
         }
         data = None
         if payload is not None:

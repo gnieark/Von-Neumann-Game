@@ -1,0 +1,12 @@
+base_url = {{ others_control_game_url | to_json }}
+database = {{ (others_control_state_dir ~ '/registry.sqlite3') | to_json }}
+key_file = {{ (others_control_config_dir ~ '/secrets.key') | to_json }}
+logistics_dir = {{ (others_control_state_dir ~ '/logistics') | to_json }}
+journal_dir = {{ (others_control_state_dir ~ '/spectator') | to_json }}
+max_active_fleets = {{ others_control_max_active_fleets | int }}
+max_queued = {{ others_control_max_queued | int }}
+request_interval = {{ others_control_request_interval | float }}
+timeout = {{ others_control_timeout | float }}
+stop_grace = {{ others_control_stop_grace | float }}
+idle_refresh = {{ others_control_idle_refresh | float }}
+activity_refresh = {{ others_control_activity_refresh | float }}

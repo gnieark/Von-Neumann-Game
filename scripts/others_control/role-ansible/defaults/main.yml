@@ -1,0 +1,22 @@
+---
+others_control_user: others-control
+others_control_root: /opt/others-control
+others_control_config_dir: /etc/others-control
+others_control_state_dir: /var/lib/others-control
+others_control_wheel: '' # Chemin local du wheel construit depuis ce dépôt.
+others_control_game_url: ''
+others_control_server_name: ''
+others_control_api_port: 8801
+others_control_api_emitter: game
+others_control_api_token: '' # Fournir via Ansible Vault ; jamais dans le dépôt.
+others_control_tls_certificate: '' # Chemins locaux sur le contrôleur Ansible.
+others_control_tls_private_key: ''
+others_control_health_cidrs: ['127.0.0.1/32', '::1/128']
+others_control_max_active_fleets: 4
+others_control_max_queued: 100
+others_control_request_interval: 1.0
+others_control_timeout: 10.0
+others_control_stop_grace: 15.0
+others_control_idle_refresh: 300.0
+others_control_activity_refresh: 20.0
+others_control_migrate_phase2: false
