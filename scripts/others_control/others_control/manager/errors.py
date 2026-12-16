@@ -7,3 +7,9 @@ class ManagerError(RuntimeError):
 
 class StopRequested(BaseException):
     """Arrêt coopératif, jamais absorbé par les reprises réseau."""
+
+class StrategyFinished(Exception):
+    """Échec métier terminal confirmé, sauvegardé avant libération du worker."""
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason

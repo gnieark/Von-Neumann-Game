@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convertir explicitement les états de phase 2 ; simulation par défaut, gestionnaire arrêté."""
+"""Convertir les états tactiques v1/v2 en v3 ; simulation par défaut, gestionnaire arrêté."""
 
 from pathlib import Path
 import sys

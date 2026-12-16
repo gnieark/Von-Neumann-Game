@@ -33,6 +33,18 @@ class ControlApiTests(ManagerCase):
     def submit_http(self, **kwargs):
         return self.client.post('/v1/directives',json=payload(**kwargs),headers=self.headers)
 
+    def test_attack_directive_is_admitted_and_replayed_with_immutable_type(self):
+        data = payload()
+        data['type'] = 'attaque_brutale'
+        first = self.client.post('/v1/directives',json=data,headers=self.headers)
+        self.assertEqual(202,first.status_code)
+        self.assertEqual('attaque_brutale',first.json()['type'])
+        again = self.client.post('/v1/directives',json=data,headers=self.headers)
+        self.assertEqual(first.json()['directiveId'],again.json()['directiveId'])
+        self.assertEqual(200,again.status_code)
+        data['type'] = 'defense_etoile'
+        self.assertEqual(409,self.client.post('/v1/directives',json=data,headers=self.headers).status_code)
+
     def test_admission_is_durable_without_game_calls_and_survives_http_restart(self):
         with patch('others_control.game_api.http_api.HttpOthersApi.get_fleet', side_effect=AssertionError('HTTP must not pilot')):
             response = self.submit_http()

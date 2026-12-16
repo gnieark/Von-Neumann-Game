@@ -333,6 +333,29 @@ class SupervisorTests(ManagerCase):
 
 
 class ManagedRuntimeTests(ManagerCase):
+    def test_attack_factory_runs_and_saves_canonical_attack_state(self):
+        from scripts.others_control.tests.support import ship, detailed_scan
+        data = payload('fleet_test')
+        data['type'] = 'attaque_brutale'
+        row,_ = self.repo.submit(data,'attack')
+        fake = FakeApi([ship('mother',(0,0,0),ship_type='mothership'),ship('escort',(0,0,0))],
+                       scans={(0,0,0):detailed_scan()})
+        self.run_managed(row['id'],fake)
+        self.assertEqual('stopped',self.repo.get(row['id'])['status'])
+        with self.repo.connect() as db:
+            state=json.loads(db.execute('SELECT snapshot FROM fleet_state').fetchone()[0])
+        self.assertEqual('attacking',state['attack']['value']['stage'])
+        self.assertEqual(3,state['version'])
+
+    def test_attack_missing_mothership_fails_and_releases_fleet(self):
+        from scripts.others_control.tests.support import ship
+        data=payload('fleet_test')
+        data['type']='attaque_brutale'
+        row,_=self.repo.submit(data,'attack')
+        self.run_managed(row['id'],FakeApi([ship('escort',(0,0,0))]))
+        row=self.repo.get(row['id'])
+        self.assertEqual(('failed','mothership_destroyed'),(row['status'],row['phase']))
+
     def run_managed(self, identifier, fake, once=True):
         import signal
         from urllib.parse import urlsplit, parse_qs

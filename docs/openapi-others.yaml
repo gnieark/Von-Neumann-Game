@@ -3,7 +3,7 @@ openapi: 3.0.3
 # Internal SQL stock lifecycle/forgotten-Manny migration does not alter public stock representations.
 info:
   title: Von Neumann Game — Others API
-  version: '157'
+  version: '158'
   description: >
     Authenticated endpoints are rate-limited per bearer token using a shared
     sliding window. Whenever the rate limiter is consulted and available,
@@ -3126,7 +3126,7 @@ components:
           "$ref": "#/components/schemas/OthersShip"
     OthersFleet:
       type: object
-      required: [id, status, ships, activeActions, createdAt, updatedAt]
+      required: [id, status, ships, activeActions, missileEngagements, createdAt, updatedAt]
       properties:
         id:
           type: string
@@ -3151,6 +3151,22 @@ components:
             a restart without local state.
           items:
             type: object
+        missileEngagements:
+          type: array
+          description: >-
+            Missiles launched by this fleet whose launch is queued or whose
+            projectile remains in flight, including launches from ships since
+            destroyed. Includes commands accepted before the scheduler creates
+            the projectile. Terminal launches leave this list; the action lookup
+            retains their outcome. Contains no coordinates or other fleets' shots.
+          items:
+            type: object
+            required: [actionId, shipId, targetId]
+            additionalProperties: false
+            properties:
+              actionId: {type: string}
+              shipId: {type: string}
+              targetId: {type: string}
         createdAt:
           type: string
           format: date-time

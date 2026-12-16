@@ -83,7 +83,7 @@ class Repository:
             raise ManagerError('invalid_api_key')
         if not isinstance(fleet, str) or re.fullmatch(r'fleet_[A-Za-z0-9_-]{1,100}', fleet) is None:
             raise ManagerError('invalid_fleet_id')
-        if payload['type'] != 'defense_etoile':
+        if payload['type'] not in ('defense_etoile', 'attaque_brutale'):
             raise ManagerError('unknown_strategy')
         target = payload['targetSector']
         if not isinstance(target, dict) or set(target) != {'frame', 'relative'} or target['frame'] != 'owner_home':
@@ -147,10 +147,12 @@ class Repository:
                 from others_control.state.tactical import decode, validate_snapshot
                 try:
                     data = decode(json.loads(state['snapshot']))
-                    if data.get('version') != 2:
+                    if data.get('version') != 3:
                         raise ManagerError('tactical_migration_required')
                     validate_snapshot(data)
                     installation = data['installation']
+                    if data['attack'] is not None and data['attack'].directive_id == identifier:
+                        installation = data['attack']
                     if installation is not None and installation.directive_id == identifier and installation.current is not None:
                         result['currentSector'] = {'frame': 'owner_home', 'relative': dict(zip(('x', 'y', 'z'), installation.current))}
                 except (ValueError, KeyError, TypeError, AttributeError):

@@ -226,6 +226,7 @@ class MigrationTests(ManagerCase):
         value = snapshot(DefenseEtoileAttente(FakeApi([]), fleet_id='fleet_a', logger=lambda _:None))
         value['version'] = 1
         del value['installation']
+        del value['attack']
         with self.repo.transaction() as db:
             db.execute('UPDATE fleet_state SET snapshot=?',(json.dumps(value),))
         return row, value

@@ -3,6 +3,7 @@
 Paquet Python de pilotage des flottes Others. Les phases 1 à 4 fournissent le
 client du jeu, la défense étoile, le registre SQLite, les points de reprise et le
 superviseur de plusieurs flottes, une API REST et un rôle Ansible Debian 13.
+Le paquet 0.5.0 ajoute la stratégie d'assaut de secteur `attaque_brutale`.
 L'intégration de l'envoi automatique des directives par le jeu PHP reste en phase 5.
 
 ## API HTTP et déploiement — phase 4
@@ -10,7 +11,7 @@ L'intégration de l'envoi automatique des directives par le jeu PHP reste en pha
 L'application FastAPI/Uvicorn reçoit les ordres ; le superviseur reste un processus
 indépendant. Redémarrer l'API ne redémarre pas les flottes. Le contrat dédié est
 [`docs/openapi-others-control.yaml`](../../docs/openapi-others-control.yaml), version
-publique commune **157**, avec préfixe de protocole `/v1`.
+publique commune **158**, avec préfixe de protocole `/v1`.
 
 Copiez `api.example.toml` et fournissez un `token_file` distinct de la clé Others et
 de la clé Fernet. Ce fichier doit appartenir au compte de service, être en `0600`
@@ -41,8 +42,9 @@ effectuer sur la VM à préparer.
 
 Les routes métier exigent `Authorization: Bearer <secret entrant>`. Le JSON de
 directive conserve les quatre champs `apiKey`, `fleetId`, `type`, `targetSector`.
-Le bearer entrant ne remplace jamais `apiKey`. La stratégie disponible est
-`defense_etoile`, les coordonnées sont dans `owner_home` et respectent la parité FCC.
+Le bearer entrant ne remplace jamais `apiKey`. Les stratégies disponibles sont
+`defense_etoile` et `attaque_brutale`. Les coordonnées sont dans `owner_home`
+et respectent la parité FCC.
 Les champs inconnus, conversions implicites et formats alternatifs sont rejetés.
 Une réponse `202` ne valide ni les accès à la flotte ni son arrivée : le worker
 s'en charge. Les conflits donnent `409`, les données invalides `422`, une file
@@ -124,23 +126,101 @@ Un danger confirmé ou une destination refusée donne respectivement
 `blocked / installation_danger_confirmed` ou `installation_target_inaccessible`.
 Aucune autre destination n'est choisie automatiquement.
 
-### Mise à jour depuis la phase 2
+### Mise à jour des états tactiques v1/v2 vers v3
 
-Les points de reprise tactiques passent au format 2, sans changement du schéma SQL
-ni du contrat API du jeu. Arrêtez le superviseur et ses workers, puis utilisez la
-migration explicite (simulation par défaut) :
+Le paquet 0.5.0 exige l'API du jeu **v158**, notamment `missileEngagements` dans
+la réponse de flotte : déployez d'abord le jeu. Les points de reprise tactiques
+passent au format **3**, sans changement du schéma SQL. Arrêtez le superviseur
+et ses workers, puis utilisez la migration explicite (simulation par défaut) :
 
 ```console
 python3 -B scripts/others_control/migrations/migrate-tactical-state.py --config scripts/others_control/manager.toml
-python3 -B scripts/others_control/migrations/migrate-tactical-state.py --config scripts/others_control/manager.toml --apply --backup /chemin/prive/registry-avant-phase3.sqlite3
+python3 -B scripts/others_control/migrations/migrate-tactical-state.py --config scripts/others_control/manager.toml --apply --backup /chemin/prive/registry-avant-assaut.sqlite3
 ```
 
 La sauvegarde SQLite est obligatoire à l'application et ne doit pas déjà exister.
 La migration prend les verrous du superviseur et des flottes, refuse les cycles
 incomplets et commandes incertaines, préserve les défenses déjà validées en phase 2
 et remet en file les seuls blocages `target_installation_not_implemented`.
-Les autres blocages ne sont pas levés. Le runtime accepte uniquement le format 2.
-Un registre neuf ne nécessite aucune migration.
+Les installations v2 sont conservées ; leur nouvel état d'assaut est vide.
+Les autres blocages ne sont pas levés. Le runtime accepte uniquement le format 3.
+Un registre neuf ne nécessite aucune migration. Le rôle Ansible applique cette
+migration sur demande avec `others_control_migrate_tactical_state: true`.
+
+## Attaque brutale
+
+Soumettez une directive avec `type: "attaque_brutale"`, la flotte équipée et son
+secteur cible. Les routes REST et commandes `submit`, `show` et `stop` sont les
+mêmes que pour la défense étoile. Exemple de corps JSON à conserver dans un
+fichier privé pour l'envoyer par la commande `curl` décrite plus haut :
+
+```json
+{
+  "apiKey": "<cle-others>",
+  "fleetId": "fleet_0123456789abcdefabcd",
+  "type": "attaque_brutale",
+  "targetSector": {
+    "frame": "owner_home",
+    "relative": {"x": 2, "y": 0, "z": 0}
+  }
+}
+```
+
+La flotte rappelle les auxiliaires disponibles, interrompt les moissons et attend
+les autres tâches, puis rejoint la cible par déplacements ordinaires. L'assaut
+commence après l'arrivée des vaisseaux survivants. Les escorteurs attaquent les
+sondes du secteur, puis les Mannies déployées ou éjectées. À priorité égale, la
+cible ayant le moins de missiles engagés est servie en premier. Aucune poursuite
+hors du secteur ; les nouveaux arrivants deviennent des cibles. Les futures
+catégories se brancheront sur les sélecteurs de `strategies/attaque_brutale/targets.py`.
+
+Le plafond est de **trois missiles par cible pour toute la flotte**. Un tir accepté
+compte immédiatement, avant même son lancement par le scheduler. Les tirs sont
+retrouvés via `missileEngagements`, y compris ceux d'une directive précédente ou
+d'un vaisseau détruit ; ceux des autres flottes ne comptent pas. Un engagement
+encore actif compte même si la mort du tireur a marqué son action en échec.
+Après disparition de l'engagement, seule une action confirmée `succeeded`,
+`failed` ou `canceled` libère sa place. L'absence d'une
+action connue donne `blocked / attack_action_unresolved`, sans tirer à l'aveugle.
+
+Le vaisseau mère assure les contre-tirs : d'abord les menaces visant le porteur,
+puis celles visant les escorteurs, par échéance d'impact croissante. Il engage
+un missile par missile hostile et trois par astéroïde menaçant. Ses auxiliaires
+complètent le stock des escorteurs jusqu'à trois, livraisons en cours comprises,
+en conservant trois missiles au porteur. Toute sa réserve peut servir à la
+défense. Une livraison échouée peut être remplacée avec un autre auxiliaire.
+Il n'y a ni fabrication ni moisson pendant l'attaque ; prévoyez l'armement et le
+carburant avant l'envoi. La présence d'un transfert en cours ou l'indisponibilité
+temporaire d'un auxiliaire ne déclenche pas à elle seule une pénurie.
+
+Le repli est définitif pour cet assaut si le porteur tombe à **15 % d'intégrité**,
+si tous les escorteurs meurent ou si des cibles subsistent sans munition offensive
+ni ravitaillement possible/en cours. Les trois missiles défensifs du porteur ne
+retardent pas cette décision. Sans cible, la flotte reste en attente indéfiniment.
+
+La destination est tirée au hasard à **quinze secteurs**, conservée après reprise,
+et peut être inconnue. Le contrôleur utilise des étapes d'au plus dix secteurs.
+Le porteur part en premier, sans attendre un escorteur immobilisé ; les survivants
+tentent de rejoindre la même destination. Les auxiliaires libres sont rappelés
+sans attendre leur retour, et le départ autorise leur abandon selon les règles
+du moteur. Les tirs offensifs cessent ; les contre-tirs restent possibles avant
+le transit. Un manque de carburant laisse un motif d'attente explicite. À l'arrivée
+sur un trou noir, un secteur voisin est choisi, avec mémorisation de ce choix.
+
+Après arrivée sûre, la flotte reprend la **défense étoile et sa régénération**.
+La directive reste `running`, avec `phase: defending_after_attack` et son type
+initial `attaque_brutale`. Elle ne retourne jamais d'elle-même attaquer la cible.
+Pour un nouvel assaut, arrêtez la directive, attendez son état terminal, puis
+soumettez-en une nouvelle avec une nouvelle clé d'idempotence. Si le porteur est
+détruit, la directive passe à `failed / mothership_destroyed`.
+
+Les phases principales sont `attack_deploying`, `attacking`,
+`attack_waiting_targets`, `attack_retreating_<motif>` et `defending_after_attack`.
+Les attentes exposent `attack_waiting_tasks`, `attack_waiting_fuel`,
+`attack_waiting_scan`, `attack_waiting_movement` ou leurs variantes de repli.
+`targetSector` garde la cible demandée et `currentSector` suit le porteur.
+Les règles de journalisation, de reprise propre et de blocage en cas de commande
+incertaine s'appliquent aussi à cette stratégie.
 
 ## Installation et configuration
 

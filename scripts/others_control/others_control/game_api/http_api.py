@@ -394,19 +394,26 @@ class HttpOthersApi:
         return action
 
     def move_ship(self, ship: dict[str, Any], target: Coordinates) -> dict[str, Any]:
+        return self._move_ship(ship, target, leave_behind=False)
+
+    def retreat_ship(self, ship: dict[str, Any], target: Coordinates) -> dict[str, Any]:
+        return self._move_ship(ship, target, leave_behind=True)
+
+    def _move_ship(self, ship, target, *, leave_behind):
         ship_id = require_string(ship.get("id"), "ship.id")
         updated_at = require_string(ship.get("updatedAt"), f"ship {ship_id}.updatedAt")
         fingerprint = hashlib.sha256(
             f"{ship_id}|{updated_at}|{target[0]}:{target[1]}:{target[2]}".encode()
         ).hexdigest()
+        key = f'attack-retreat-{fingerprint}' if leave_behind else f'defense-etoile-{fingerprint}'
         body = self._request(
             "POST",
             f"/api/others/ships/{quote(ship_id, safe='')}/move",
             payload={
                 "target": {"x": target[0], "y": target[1], "z": target[2]},
-                "leaveAuxiliariesBehind": False,
+                "leaveAuxiliariesBehind": leave_behind,
             },
-            idempotency_key=f"defense-etoile-{fingerprint}",
+            idempotency_key=key,
         )
         action = require_mapping(body.get("action"), "action")
         if self.observer is not None:

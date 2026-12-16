@@ -14,8 +14,9 @@ from others_control.state.tactical import Checkpoint
 from others_control.state.secrets import canonical
 from others_control.state.tactical import encode
 from others_control.strategies.defense_etoile.controller import DefenseEtoileAttente
+from others_control.strategies.attaque_brutale.controller import AttaqueBrutale
 from .commands import CommandJournal
-from .errors import ManagerError, StopRequested
+from .errors import ManagerError, StopRequested, StrategyFinished
 from .locks import ProcessLock
 from .repository import Repository
 from .worker import WorkerOptions, run_worker
@@ -58,9 +59,13 @@ class ManagedController:
     def _cycle(self, method, priority):
         self.checkpoint.begin()
         self.limiter.priority = priority
-        before = canonical(encode(self.controller.installation))
+        before = canonical(encode(self.controller.control_state))
         try:
             result = method()
+        except StrategyFinished as error:
+            self.checkpoint.save()
+            self.repo.worker_update(self.identifier, self.run_id, phase=error.reason, progress=True)
+            raise
         except (ConnectionError, ApiRequestError, ManagerError) as error:
             # Known rejections/read failures may checkpoint the current in-memory decisions.
             # An ambiguous write remains pending, so save() refuses and blocks the fleet.
@@ -69,8 +74,8 @@ class ManagedController:
                 raise ManagerError('game_access_denied') from None
             raise
         self.checkpoint.save()
-        state = self.controller.installation
-        phase = state.phase if state is not None else 'defending'
+        state = self.controller.control_state
+        phase = self.controller.control_phase
         progress = before != canonical(encode(state)) or result.accepted_commands > 0
         self.repo.worker_update(self.identifier, self.run_id, status='running', phase=phase, progress=progress)
         return result
@@ -114,9 +119,13 @@ def run_directive(settings, identifier, run_id, event, parent_pid, once=False):
                 raise ManagerError('invalid_fleet_response')
             mother = next((ship for ship in fleet['ships'] if ship.get('type') == 'mothership'), None)
             target = repo.get(identifier)['targetSector']['relative']
+            if mother is None and row['strategy'] == 'attaque_brutale':
+                repo.worker_update(identifier, run_id, outcome='failed', phase='mothership_destroyed')
+                return
             if mother is None:
                 raise ManagerError('mothership_unavailable')
-            controller = DefenseEtoileAttente(api, fleet_id=row['fleet_id'],
+            factory = {'defense_etoile': DefenseEtoileAttente, 'attaque_brutale': AttaqueBrutale}[row['strategy']]
+            controller = factory(api, fleet_id=row['fleet_id'],
                                              logistics_state_dir=settings.logistics_dir / server_hash, logger=journal,
                                              repair_metals_per_point=settings.repair_metals_per_point,
                                              logistics_fuel_per_hop=settings.logistics_fuel_per_hop)
@@ -124,7 +133,7 @@ def run_directive(settings, identifier, run_id, event, parent_pid, once=False):
             checkpoint.load()
             controller.install_at(identifier, parse_coordinates(target, 'directive.targetSector.relative'))
             managed = ManagedController(controller, checkpoint, repo, identifier, run_id, limiter)
-            repo.worker_update(identifier, run_id, status='running', phase=controller.installation.phase, pid=os.getpid())
+            repo.worker_update(identifier, run_id, status='running', phase=controller.control_phase, pid=os.getpid())
             def on_retry(delay):
                 repo.worker_update(identifier, run_id, status='retry_wait', phase='game_temporarily_unavailable', next_retry_at=repo.clock()+delay)
             result = run_worker(managed, api, journal,
@@ -133,6 +142,8 @@ def run_directive(settings, identifier, run_id, event, parent_pid, once=False):
             journal = None  # run_worker owns the close
             repo.worker_update(identifier, run_id, outcome='stopped' if result == 0 else 'blocked',
                                phase='cycle_complete' if result == 0 else 'game_or_contract_error')
+        except StrategyFinished as error:
+            repo.worker_update(identifier, run_id, outcome='failed', phase=error.reason)
         except StopRequested:
             stopped = repo.get(identifier, private=True)['stop_requested']
             repo.worker_update(identifier, run_id, outcome='stopped' if stopped else 'retry', phase='worker_shutdown')

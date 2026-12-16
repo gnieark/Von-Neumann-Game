@@ -2,6 +2,18 @@
 
 Toutes les modifications notables de Von Neumann Game seront documentées ici, avec une attention particulière aux changements qui peuvent impacter les frontends et les intégrations API.
 
+## 2026-12-15
+
+### Added
+
+- API **v158** : directive `attaque_brutale` dans le gestionnaire Others. `GET /api/others/fleets/{fleetId}` expose `missileEngagements` (`actionId`, `shipId`, `targetId`) pour retrouver les missiles de la flotte en attente de lancement ou en vol, y compris après destruction de leur tireur. Les trois contrats OpenAPI, la version publique et les tests associés sont synchronisés ; aucun changement de structure SQL.
+- Others control **0.5.0** : attaque d'un secteur unique par les escorteurs, sondes avant Mannies, quota partagé de trois missiles acceptés par cible et suivi jusqu'à résolution confirmée. Le porteur intercepte les menaces visant d'abord lui-même puis les escorteurs (un missile par missile hostile, trois par astéroïde), ravitaille les escorteurs à trois missiles et réserve trois missiles défensifs. Pas de production, de moisson, de poursuite ni de délai d'expiration pendant l'assaut. Livraisons échouées réaffectables à un autre auxiliaire.
+- Retraite définitive de l'assaut à 15 % d'intégrité du porteur, perte de tous les escorteurs ou pénurie offensive : destination aléatoire persistée à quinze secteurs, porteur prioritaire sans attente des escorteurs immobilisés, saut voisin en cas de trou noir. À l'arrivée, défense étoile et régénération sans nouvel assaut automatique ; destruction du porteur terminale. Une nouvelle attaque exige l'arrêt de la directive puis une nouvelle soumission.
+
+### Changed
+
+- Points de reprise tactiques au format **v3**. Migration explicite v1/v2 vers v3 avec sauvegarde obligatoire, simulateur par défaut et refus des cycles incomplets/commandes incertaines : `scripts/others_control/migrations/migrate-tactical-state.py`. Le rôle Ansible utilise désormais `others_control_migrate_tactical_state` (ancien paramètre `others_control_migrate_phase2` supprimé). Déployer l'API du jeu v158 avant le paquet 0.5.0 ; les formats anciens ne sont pas acceptés à l'exécution.
+
 ## 2026-12-08
 
 ### Added

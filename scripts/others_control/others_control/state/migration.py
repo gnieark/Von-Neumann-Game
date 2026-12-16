@@ -1,4 +1,4 @@
-"""Migration explicite des points de reprise tactiques v1 vers v2, hors exécution."""
+"""Migration explicite des points de reprise tactiques v1/v2 vers v3, hors exécution."""
 
 from contextlib import ExitStack
 import json
@@ -27,18 +27,25 @@ def migrate(settings, *, apply=False, backup=None):
         for row in db.execute('SELECT fleet_id,snapshot FROM fleet_state WHERE snapshot IS NOT NULL'):
             try:
                 data = decode(json.loads(row['snapshot']))
-                if data.get('version') == 2:
+                if data.get('version') == 3:
                     validate_snapshot(data)
                     continue
-                if set(data) != {'version','central','scouts','depot','logistics','hazards'} or type(data['version']) is not int or data['version'] != 1:
+                if type(data.get('version')) is not int or data['version'] not in (1, 2):
                     raise ValueError()
-                data['version'] = 2
-                data['installation'] = None
-                active = db.execute("SELECT * FROM directives WHERE fleet_id=? AND status NOT IN ('stopped','failed','succeeded')", (row['fleet_id'],)).fetchone()
-                if active and active['progress_at'] is not None:
-                    target = json.loads(active['target'])['relative']
-                    data['installation'] = InstallationState(active['id'], tuple(target[k] for k in ('x','y','z')),
-                                                             phase='defending', installed=True)
+                shape = {'version','central','scouts','depot','logistics','hazards'}
+                if data['version'] == 2:
+                    shape.add('installation')
+                if set(data) != shape:
+                    raise ValueError()
+                if data['version'] == 1:
+                    data['installation'] = None
+                    active = db.execute("SELECT * FROM directives WHERE fleet_id=? AND status NOT IN ('stopped','failed','succeeded')", (row['fleet_id'],)).fetchone()
+                    if active and active['progress_at'] is not None:
+                        target = json.loads(active['target'])['relative']
+                        data['installation'] = InstallationState(active['id'], tuple(target[k] for k in ('x','y','z')),
+                                                                 phase='defending', installed=True)
+                data['version'] = 3
+                data['attack'] = None
                 validate_snapshot(data)
                 updates.append((canonical(encode(data)), row['fleet_id']))
             except (ValueError, KeyError, TypeError, AttributeError):

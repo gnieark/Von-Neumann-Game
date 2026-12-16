@@ -12,8 +12,9 @@ from others_control.state.secrets import canonical
 from others_control.strategies.defense_etoile.models import ScoutState, ScoutObservation, EngagementEvent, EventKind
 from others_control.strategies.defense_etoile.central_defense import PendingMissile, LaserAssignment
 from others_control.strategies.defense_etoile.installation import InstallationState
+from others_control.strategies.attaque_brutale.state import AttackState, Shot
 
-TYPES = {cls.__name__: cls for cls in (ScoutState, ScoutObservation, EngagementEvent, PendingMissile, LaserAssignment, InstallationState)}
+TYPES = {cls.__name__: cls for cls in (ScoutState, ScoutObservation, EngagementEvent, PendingMissile, LaserAssignment, InstallationState, AttackState, Shot)}
 CENTRAL = ('mothership_id', 'fleet_id', 'center', 'at_war', 'pending_missiles', 'visible_missile_ids',
            'interception_target_ids', 'laser_assignments', 'recalled_sentinel_ids', 'excluded_ship_ids')
 LOGISTICS = ('_harvest_cycle_started_at', '_harvest_cycle_ends_at', '_harvest_target_id', '_command_sequence')
@@ -62,7 +63,8 @@ def decode(value):
 
 def snapshot(controller):
     return encode({
-        'version': 2,
+        'version': 3,
+        'attack': controller.attack,
         'installation': controller.installation,
         'central': {key: getattr(controller.central_defense, key) for key in CENTRAL},
         'scouts': controller.formation.engagement.scout_states,
@@ -96,8 +98,21 @@ def valid_type(value, expected):
 
 
 def validate_snapshot(data):
-    if set(data) != {'version', 'installation', 'central', 'scouts', 'depot', 'logistics', 'hazards'} or type(data['version']) is not int or data['version'] != 2:
+    if set(data) != {'version', 'attack', 'installation', 'central', 'scouts', 'depot', 'logistics', 'hazards'} or type(data['version']) is not int or data['version'] != 3:
         raise ValueError()
+    if not valid_type(data['attack'], AttackState | None):
+        raise ValueError()
+    attack = data['attack']
+    if attack is not None:
+        if (not attack.directive_id or attack.stage not in {'deploying','attacking','retreating','regenerating','failed'}
+                or not attack.phase or attack.sequence < 0):
+            raise ValueError()
+        if attack.stage in {'retreating','regenerating'} and attack.retreat_reason not in {
+                'mothership_damage','escorts_destroyed','missile_shortage'}:
+            raise ValueError()
+        for point in (attack.target, attack.current, attack.retreat_origin, attack.retreat_target, *attack.avoided_sectors):
+            if point is not None and (sum(point) % 2 or any(abs(v) > 2147483647 for v in point)):
+                raise ValueError()
     coordinates = tuple[int,int,int]
     central = {
         'mothership_id': str | None, 'fleet_id': str | None, 'center': coordinates | None,
@@ -137,6 +152,7 @@ def restore(controller, value):
         data = decode(value)
         validate_snapshot(data)
         controller.installation = data['installation']
+        controller.attack = data['attack']
         for section, keys, target in (
             ('central', CENTRAL, controller.central_defense),
             ('depot', ('destination', 'hold_until'), controller.depot_defense),

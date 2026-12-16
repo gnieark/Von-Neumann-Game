@@ -59,6 +59,20 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual("http://localhost/api/others/germination-depots/depot%2Fa/inventory?limit=1", send.call_args_list[1].args[0].full_url)
 
     @patch("others_control.game_api.http_api.urlopen")
+    def test_retreat_uses_normal_movement_with_explicit_leave_behind_and_distinct_key(self, send: Mock) -> None:
+        send.return_value = FakeResponse({'action':{'id':'move'}})
+        api = HttpOthersApi('http://localhost','token',10)
+        ship = {'id':'ship/a','updatedAt':'2026-12-15T00:00:00Z'}
+        api.retreat_ship(ship,(10,0,0))
+        request = send.call_args.args[0]
+        self.assertEqual({'target':{'x':10,'y':0,'z':0},'leaveAuxiliariesBehind':True},json.loads(request.data))
+        retreat_key = request.get_header('Idempotency-key')
+        api.retreat_ship(ship,(10,0,0))
+        self.assertEqual(retreat_key,send.call_args.args[0].get_header('Idempotency-key'))
+        api.move_ship(ship,(10,0,0))
+        self.assertNotEqual(retreat_key,send.call_args.args[0].get_header('Idempotency-key'))
+
+    @patch("others_control.game_api.http_api.urlopen")
     def test_depot_deposit_preserves_payload_and_key_on_retry(self, send: Mock) -> None:
         send.side_effect = [self.rate_limit("1"), FakeResponse({"action": {"id": "deposit"}})]
         api = HttpOthersApi("http://localhost", "token", 10, logger=lambda _: None)

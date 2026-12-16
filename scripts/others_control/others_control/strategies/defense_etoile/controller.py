@@ -59,6 +59,7 @@ class DefenseEtoileAttente:
         self.now = now or (lambda: datetime.now(timezone.utc))
         self.policy = policy or DefensePolicy()
         self.installation: InstallationState | None = None
+        self.attack = None
 
         commands = CommandExecutor(api, logger)
         observer = ScoutObserver(api)
@@ -106,6 +107,14 @@ class DefenseEtoileAttente:
             now=self.now,
             policy=logistics_policy,
         )
+
+    @property
+    def control_state(self):
+        return self.installation
+
+    @property
+    def control_phase(self):
+        return self.installation.phase if self.installation is not None else 'defending'
 
     def install_at(self, directive_id: str, target: tuple[int, int, int]) -> None:
         if self.installation is None or self.installation.directive_id != directive_id:
@@ -390,6 +399,7 @@ class DefenseEtoileAttente:
         actions_value = fleet.get("activeActions")
         if not isinstance(actions_value, list):
             raise ApiContractError("fleet.activeActions doit être une liste.")
+        self.observe_fleet(fleet)
         return [
             require_mapping(ship, f"fleet.ships[{index}]")
             for index, ship in enumerate(ships_value)
@@ -397,6 +407,9 @@ class DefenseEtoileAttente:
             require_mapping(action, f"fleet.activeActions[{index}]")
             for index, action in enumerate(actions_value)
         ]
+
+    def observe_fleet(self, fleet):
+        """Point d'observation complémentaire pour les stratégies de flotte."""
 
     @staticmethod
     def _require_count(value: Any, context: str) -> int:

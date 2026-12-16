@@ -23,7 +23,7 @@ others-vm ansible_host=192.0.2.10 ansible_user=deploy ansible_ssh_private_key_fi
 Placez les paramètres dans un fichier privé (secret chiffré avec Ansible Vault) :
 
 ```yaml
-others_control_wheel: /tmp/others-control-dist/von_neumann_others_control-0.4.0-py3-none-any.whl
+others_control_wheel: /tmp/others-control-dist/von_neumann_others_control-0.5.0-py3-none-any.whl
 others_control_game_url: https://jeu.example.net
 others_control_server_name: others-control.example.net
 others_control_api_token: CHOISISSEZ_UN_SECRET_ALEATOIRE_D_AU_MOINS_32_CARACTERES
@@ -62,12 +62,17 @@ l'API ; les paramètres communs ou une nouvelle version arrêtent les services
 concernés avant leur redémarrage. `KillMode=control-group` couvre les processus
 de flottes et les états tactiques restent conservés.
 
-Depuis la phase 3, aucune migration de données n'est nécessaire. Pour un registre
-de phase 2, activez explicitement `others_control_migrate_phase2: true` lors de la
-mise à jour : le module de migration du paquet crée une sauvegarde SQLite dans le
+Le paquet 0.5.0 nécessite l'API du jeu v158, à déployer avant le contrôleur.
+Pour un registre contenant des états tactiques v1 ou v2, activez explicitement
+`others_control_migrate_tactical_state: true` lors de la mise à jour : le module
+convertit les états au format v3 et crée une sauvegarde SQLite dans le
 répertoire d'état et refuse les commandes incertaines ou cycles incomplets.
 `check-state` vérifie le format canonique avant le démarrage. Sauvegardez le
 registre et, séparément, sa clé `secrets.key`.
+
+L'ancien paramètre `others_control_migrate_phase2` est supprimé : remplacez-le dans
+les variables d'inventaire. Synchronisez ce rôle dans le playbook global avant
+la mise à jour. Aucun format ancien n'est accepté par le runtime.
 
 Une interruption pendant une mutation peut laisser une flotte en `blocked` pour
 réconciliation. Une mise à jour conserve ce blocage sans forcer une réémission.

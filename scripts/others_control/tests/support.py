@@ -153,7 +153,7 @@ class FakeApi:
 
     def get_fleet(self, fleet_id: str) -> dict[str, Any]:
         self.fleet_calls += 1
-        return {"id": fleet_id, "ships": self.ships, "activeActions": self.active_actions}
+        return {"id": fleet_id, "ships": self.ships, "activeActions": self.active_actions, "missileEngagements": []}
 
     def get_action(self, action_id: str) -> dict[str, Any]:
         action = self.actions.get(action_id)

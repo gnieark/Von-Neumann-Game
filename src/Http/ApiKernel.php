@@ -59,7 +59,7 @@ use VonNeumannGame\Sector\SectorGrid;
 final class ApiKernel
 {
     /** Bump when the public API contract changes. */
-    public const API_VERSION = 157;
+    public const API_VERSION = 158;
     private ?ApiRouter $router = null;
     private ?ForumApiController $forumController = null;
     private ?ProbeManniesApiController $probeManniesController = null;
@@ -585,6 +585,7 @@ final class ApiKernel
             'status' => (string) $fleet['status'],
             'ships' => array_map(fn(array $ship): array => $this->presentOthersShip($player, $ship), $ships),
             'activeActions' => array_map(fn(array $action): array => $this->presentOthersAction($action), $actions),
+            'missileEngagements' => $this->others?->findMissileEngagementsByFleetId((int) $fleet['id']) ?? [],
             'createdAt' => (string) $fleet['created_at'],
             'updatedAt' => (string) $fleet['updated_at'],
         ]]);

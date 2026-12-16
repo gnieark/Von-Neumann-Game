@@ -241,7 +241,7 @@
     creates: '{{ others_control_state_dir }}/registry.sqlite3'
   become_user: '{{ others_control_user }}'
 
-- name: Migrer explicitement les états de phase 2 si demandé
+- name: Migrer explicitement les états tactiques v1 ou v2 vers v3 si demandé
   ansible.builtin.command:
     argv:
       - '{{ others_control_release }}/venv/bin/python'
@@ -251,9 +251,9 @@
       - '{{ others_control_config_dir }}/manager.toml'
       - --apply
       - --backup
-      - '{{ others_control_state_dir }}/before-phase3-{{ ansible_facts.date_time.epoch }}.sqlite3'
+      - '{{ others_control_state_dir }}/before-tactical-v3-{{ ansible_facts.date_time.epoch }}.sqlite3'
   become_user: '{{ others_control_user }}'
-  when: others_control_migrate_phase2 | bool and others_control_restart | bool
+  when: others_control_migrate_tactical_state | bool and others_control_restart | bool
   register: others_control_migration
   changed_when: (others_control_migration.stdout | from_json).snapshots > 0 or (others_control_migration.stdout | from_json).unblockedDirectives > 0
 
