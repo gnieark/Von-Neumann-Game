@@ -294,6 +294,25 @@ $test->assert($origin->equals($coord000), 'origin() returns (0, 0, 0)');
 echo "\n>>> Testing SectorGrid\n\n";
 
 $grid = new SectorGrid();
+(function () use ($test, $grid): void {
+    $center = new SectorCoordinates(-8, 1, 3);
+    foreach ([1, 2, 25, 26] as $radius) {
+        $keys = [];
+        foreach (\VonNeumannGame\Service\ReliquaryPlacement::shell($center, $radius) as $cell) {
+            $keys[] = $cell->toKey();
+        }
+        $expected = array_map(static fn(SectorCoordinates $c) => $c->toKey(), $grid->getSectorsAtDistance($center, $radius));
+        sort($keys);
+        sort($expected);
+        $test->assert($keys === $expected, "Reliquary search covers the entire shell exactly once at distance $radius");
+    }
+    $a = SectorDriftingItem::reliquary('itm_' . str_repeat('a', 24), 0.075);
+    $b = SectorDriftingItem::reliquary('itm_' . str_repeat('b', 24), 0.075);
+    $sector = new SectorContent($center, [$a, $b]);
+    $sector->removeObjectById($a->getId());
+    $test->assert($sector->getObjects() === [$b] && $b->getContainerSpace() === 0.075,
+        'Two Reliquaries keep separate identities and their configured sizes');
+})();
 
 // Test: neighbor offsets
 $offsets = $grid->getNeighborOffsets();

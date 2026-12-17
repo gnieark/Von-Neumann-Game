@@ -173,14 +173,23 @@ final class MannyCargoService
             throw new MannyActionException(422, 'invalid_salvage_target', 'This object cannot be recovered by a Manny.');
         }
 
-        $sector = $this->sectors->getOrCreateSector($probe->currentSector);
-        $remaining = $target->getQuantity() - $quantity;
-        if ($remaining > 0) {
-            $sector->replaceObject($target->withQuantity($remaining));
+        if ($target->getItemType() === ProbeItem::TYPE_RELIQUARY) {
+            $this->sectors->changeObjectsAfterCommit($probe->currentSector, function (SectorContent $sector) use ($target, $probe): void {
+                if (!$sector->removeObjectById($target->getId())) {
+                    throw new MannyActionException(422, 'invalid_salvage_target', 'This object is already reserved.');
+                }
+                $this->storage->recordReliquaryLocation(SectorDriftingItem::reliquaryUid($target->getId()), 'reserved', $probe->id);
+            });
         } else {
-            $sector->removeObjectById($target->getId());
+            $sector = $this->sectors->getOrCreateSector($probe->currentSector);
+            $remaining = $target->getQuantity() - $quantity;
+            if ($remaining > 0) {
+                $sector->replaceObject($target->withQuantity($remaining));
+            } else {
+                $sector->removeObjectById($target->getId());
+            }
+            $this->sectors->saveSector($sector);
         }
-        $this->sectors->saveSector($sector);
 
         return [
             'objectId' => $target->getId(),
@@ -201,6 +210,12 @@ final class MannyCargoService
         }
 
         $this->sectors->changeObjectsAfterCommit($manny->sector, function (SectorContent $sector) use ($reservedItem): void {
+            if ($reservedItem['type'] === ProbeItem::TYPE_RELIQUARY) {
+                $uid = SectorDriftingItem::reliquaryUid($reservedItem['objectId']);
+                $this->storage->recordReliquaryLocation($uid, 'drifting');
+                $sector->addObject(SectorDriftingItem::reliquary($uid, $reservedItem['containerSpace']));
+                return;
+            }
             $this->addDriftingItemToSector($sector, (string) $reservedItem['type'], (string) $reservedItem['name'], (float) $reservedItem['containerSpace'], (int) $reservedItem['quantity'], $reservedItem['originPlanetId'] ?? null);
         });
     }
@@ -411,6 +426,8 @@ final class MannyCargoService
                     'recoveredByMannyName' => $manny->name,
                     'recoveredAt' => gmdate('c'),
                 ],
+                $reservedItem['type'] === ProbeItem::TYPE_RELIQUARY
+                    ? SectorDriftingItem::reliquaryUid($reservedItem['objectId']) : null,
             );
         }
     }

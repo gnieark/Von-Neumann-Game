@@ -22,7 +22,7 @@ function page() {
         documentElement: {lang: 'fr'}, addEventListener() {}, querySelectorAll: () => [],
         getElementById: id => nodes.get(id),
     };
-    runInNewContext(source.slice(0, end) + '\nwindow.page = {state, renderMessages, replyToExpectedAnswers};' + source.slice(end), {window, document, URLSearchParams});
+    runInNewContext(source.slice(0, end) + '\nwindow.page = {state, renderMessages, replyToExpectedAnswers, loadDeliveries, abandonDelivery};' + source.slice(end), {window, document, URLSearchParams});
     const form = {id: 7, body: 'Question', expectedAnswers: [
         {value: 'accept', label: '<Oui>'}, {value: 'later', label: 'Plus tard'},
     ]};
@@ -74,4 +74,30 @@ test('failed send preserves choices and displays error; conflict refresh removes
         assert.doesNotMatch(html, / disabled/);
         assert.equal(p.nodes.get('message-status').textContent, closed ? 'Already answered' : 'Out of range');
     }
+});
+
+test('deliveries show only the player’s relative destination and abandonment requires confirmation', async () => {
+    const p = page();
+    const panel = {};
+    p.nodes.set('active-deliveries', panel);
+    const mission = {id: 'ms_1', type: 'first_contact.ancestral_reliquary', title: '<Reliquary>',
+        metadata: {destinationSector: {relative: {x: 4, y: 0, z: -2}}}};
+    p.window.VNG.coordinate = value => [value.x, value.y, value.z].join(':');
+    let active = true;
+    p.window.VNG.apiJson = async (path, options) => {
+        p.calls.push({path, ...options});
+        if (options.method === 'POST') active = false;
+        return {missions: active ? [mission, {type: 'first_contact.oracle'}] : []};
+    };
+    await p.loadDeliveries();
+    assert.match(panel.innerHTML, /&lt;Reliquary&gt;/);
+    assert.match(panel.innerHTML, /4:0:-2/);
+    const button = {dataset: {abandonDelivery: mission.id}, closest: () => ({remove() {}})};
+    p.window.confirm = () => false;
+    await p.abandonDelivery(button);
+    assert.equal(p.calls.length, 1);
+    p.window.confirm = () => true;
+    await p.abandonDelivery(button);
+    assert.equal(p.calls[1].path, '/api/probe/missions/ms_1/abandon');
+    assert.equal(panel.innerHTML, '');
 });

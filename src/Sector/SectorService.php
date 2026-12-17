@@ -253,17 +253,31 @@ final class SectorService
         return $this->withSqlDetachedContainers($sector);
     }
 
-    private function prepareCreation(SectorCoordinates $coordinates): ?array
+    public function previewGeneration(SectorCoordinates $coordinates): SectorContent
     {
-        return $this->effects->withSectorLock($coordinates, function () use ($coordinates): ?array {
+        return $this->generator->generate($coordinates, $this->worldSeed, $this->loadExistingNeighbors($coordinates));
+    }
+
+    /** Explicit world placement uses the same durable creation identity as normal generation. */
+    public function preparePlacedSector(SectorContent $sector): void
+    {
+        if ($this->prepareCreation($sector->getCoordinates(), $sector) === null) {
+            throw new SectorStorageException('The sector was created during placement.');
+        }
+    }
+
+    private function prepareCreation(SectorCoordinates $coordinates, ?SectorContent $placed = null): ?array
+    {
+        return $this->effects->withSectorLock($coordinates, function () use ($coordinates, $placed): ?array {
             if ($this->repository->exists($coordinates)) { return null; }
             $operation = 'sector-create-' . hash('sha256', $this->worldSeed . ':' . $coordinates->toKey());
             $existing = $this->effects->findByOperation($operation);
             if ($existing !== null) {
+                if ($placed !== null) { throw new SectorStorageException('A sector creation already exists.'); }
                 if ($existing['status'] === 'applied') { throw new SectorStorageException('Published sector file is missing; restore it explicitly.'); }
                 return $existing;
             }
-            $sector = $this->generator->generate($coordinates, $this->worldSeed, $this->loadExistingNeighbors($coordinates));
+            $sector = $placed ?? $this->previewGeneration($coordinates);
             $slot = 0;
             $sector->mapMineables(function (array $object) use ($operation, &$slot): array {
                 $object['id'] = $this->stocks->create($operation . ':' . $slot++, $object['id'], $object['resourceAmounts']);

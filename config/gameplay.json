@@ -177,6 +177,9 @@
       "orbital_cleanup": {
         "weight": 0
       },
+      "ancestral_reliquary": {
+        "weight": 0
+      },
       "oracle": {
         "weight": 20,
         "minimumDestinationHabitabilityScore": 0.5,

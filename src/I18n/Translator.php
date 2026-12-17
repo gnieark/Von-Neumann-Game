@@ -12,6 +12,9 @@ final class Translator
 
     private const MESSAGES = [
         'fr' => [
+            'ancestralReliquary' => 'Reliquaire ancestral',
+            'abandonDelivery' => 'Abandonner la livraison',
+            'confirmAbandonDelivery' => 'Quitter cette livraison ? Le Reliquaire reste où il est et les autres joueurs peuvent poursuivre la mission.',
             'storageQueued' => 'Transfert en cours',
             'storageSucceeded' => 'Transfert terminé',
             'storageFailed' => 'Transfert interrompu',
@@ -1071,6 +1074,9 @@ EN ATTENTE D\'UN OPÉRATEUR',
             'bookmarkAccepted' => 'Marque-page posé.',
         ],
         'en' => [
+            'ancestralReliquary' => 'Ancestral Reliquary',
+            'abandonDelivery' => 'Abandon delivery',
+            'confirmAbandonDelivery' => 'Leave this delivery? The Reliquary stays where it is and other players can continue the mission.',
             'storageQueued' => 'Transfer in progress',
             'storageSucceeded' => 'Transfer complete',
             'storageFailed' => 'Transfer interrupted',
@@ -2170,6 +2176,9 @@ WAITING FOR AN OPERATOR',
     public function jsMessages(): array
     {
         return [
+            'ancestralReliquary' => $this->get('ancestralReliquary'),
+            'abandonDelivery' => $this->get('abandonDelivery'),
+            'confirmAbandonDelivery' => $this->get('confirmAbandonDelivery'),
             'storageQueued' => $this->get('storageQueued'),
             'storageSucceeded' => $this->get('storageSucceeded'),
             'storageFailed' => $this->get('storageFailed'),

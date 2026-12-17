@@ -1965,10 +1965,16 @@ final class MannyService implements MannyTaskRuntime
             ];
         }
 
-        $sector = $this->sectors->getOrCreateSector($probe->currentSector);
-        $drifting = $this->addDriftingItemToSector($sector, $item->type, $this->itemDisplayName($item->type, $item->name), $item->containerSpace, 1, $item->type === ProbeItem::TYPE_BIOLOGICAL_ARCHIVE ? \VonNeumannGame\Domain\BiologicalArchive::origin($item->metadata) : null);
-        $this->sectors->saveSector($sector);
-        $this->items->delete($item);
+        if ($item->type === ProbeItem::TYPE_RELIQUARY) {
+            $drifting = SectorDriftingItem::reliquary($item->uid, $item->containerSpace);
+            $this->items->delete($item, 'drifting');
+            $this->sectors->changeObjectsAfterCommit($probe->currentSector, static fn(SectorContent $sector) => $sector->addObject($drifting));
+        } else {
+            $sector = $this->sectors->getOrCreateSector($probe->currentSector);
+            $drifting = $this->addDriftingItemToSector($sector, $item->type, $this->itemDisplayName($item->type, $item->name), $item->containerSpace, 1, $item->type === ProbeItem::TYPE_BIOLOGICAL_ARCHIVE ? \VonNeumannGame\Domain\BiologicalArchive::origin($item->metadata) : null);
+            $this->sectors->saveSector($sector);
+            $this->items->delete($item);
+        }
 
         return [
             'type' => $item->type,
@@ -3147,6 +3153,7 @@ final class MannyService implements MannyTaskRuntime
     private function isJettisonableDriftingItemType(string $type): bool
     {
         return in_array($type, [
+            ProbeItem::TYPE_RELIQUARY,
             ProbeItem::TYPE_WAYPOINT_BOOKMARK,
             ProbeItem::TYPE_STEEL_BAR,
             ProbeItem::TYPE_STEEL_PLATE,

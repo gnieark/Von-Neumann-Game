@@ -59,7 +59,7 @@ use VonNeumannGame\Sector\SectorGrid;
 final class ApiKernel
 {
     /** Bump when the public API contract changes. */
-    public const API_VERSION = 158;
+    public const API_VERSION = 159;
     private ?ApiRouter $router = null;
     private ?ForumApiController $forumController = null;
     private ?ProbeManniesApiController $probeManniesController = null;
@@ -93,6 +93,7 @@ final class ApiKernel
         private readonly ?\VonNeumannGame\Service\MannyStorageTransferService $sectorStorageTransfers = null,
         private readonly ?\VonNeumannGame\Repository\ProbeCommandRepository $probeCommands = null,
         private readonly ?\VonNeumannGame\Service\ProbeLootingStorageService $probeLootingStorage = null,
+        private readonly string $language = 'en',
     ) {}
 
     public function handle(string $method, string $path, array $headers = [], ?string $body = null): ApiResponse
@@ -1815,7 +1816,7 @@ final class ApiKernel
             return ApiResponse::error(400, 'bad_request', 'An answer value is required.');
         }
         $label = null;
-        foreach ($source->expectedAnswers as $answer) {
+        foreach ($this->publicMessageAnswers($source) as $answer) {
             if ($answer['value'] === $data['answer']) { $label = $answer['label']; break; }
         }
         if ($label === null) {
@@ -1838,11 +1839,14 @@ final class ApiKernel
         } else {
             return ApiResponse::error(422, 'invalid_message_recipient', 'This sender cannot receive replies.');
         }
-        $result = $this->messages->replyToExpectedAnswers($source, fn(): ProbeMessage => $this->messages->createForEndpoints(
+        $claim = fn() => $this->messages->replyToExpectedAnswers($source, fn(): ProbeMessage => $this->messages->createForEndpoints(
             ProbeMessage::ENDPOINT_PROBE, (string) $probe->id, null, $probe->id,
             $source->senderType, $source->senderId, $source->senderName, $source->senderProbeId,
             $probe->currentSector, "inreplyTomessageId {$source->id}:\n{$label}",
         ));
+        $result = $this->isReliquaryMessage($source)
+            ? $this->missions->replyToReliquaryOffer($player, $source, $data['answer'], $claim)
+            : $claim();
         if ($result === null) {
             return ApiResponse::error(409, 'message_not_awaiting_answer', 'This message no longer expects an answer.');
         }
@@ -3303,6 +3307,10 @@ final class ApiKernel
             'steps' => array_map(fn(MissionStep $step): array => $this->missionStepArray($player, $step), $mission->steps),
         ];
 
+        if ($mission->type === 'first_contact.ancestral_reliquary' && $this->language === 'en') {
+            $payload['title'] = 'The Ancestral Reliquary';
+            $payload['description'] = 'Bring the Ancestral Reliquary to the sister planet. The Others seem interested in this object.';
+        }
         return $payload;
     }
 
@@ -3410,6 +3418,24 @@ final class ApiKernel
         return 'Un signal bref venu de la planete ' . $planetName . ', ' . $sector . ', semble s\'adresser a votre sonde. Il contient "' . $signal . '".';
     }
 
+    private function isReliquaryMessage(ProbeMessage $message): bool
+    {
+        return $message->senderType === ProbeMessage::ENDPOINT_PLANET
+            && str_starts_with($message->senderId, \VonNeumannGame\Service\ReliquaryService::PLANET_PREFIX);
+    }
+
+    private function publicMessageAnswers(ProbeMessage $message): array
+    {
+        $answers = $message->expectedAnswers;
+        if ($answers !== [] && $this->language === 'fr' && $this->isReliquaryMessage($message)) {
+            $labels = array_column(\VonNeumannGame\I18n\ReliquaryText::answers('fr'), 'label', 'value');
+            foreach ($answers as $index => $answer) {
+                $answers[$index]['label'] = $labels[$answer['value']] ?? $answer['label'];
+            }
+        }
+        return $answers;
+    }
+
     private function probeMessageArray(Player $player, ProbeMessage $message, bool $includeReadState = true): array
     {
         $payload = [
@@ -3420,10 +3446,13 @@ final class ApiKernel
                 'relative' => (new PlayerReferenceFrame($player->homeSector))->globalToRelative($message->sector),
             ],
             'body' => $message->body,
-            'expectedAnswers' => $message->expectedAnswers,
+            'expectedAnswers' => $this->publicMessageAnswers($message),
             'createdAt' => $message->createdAt,
         ];
 
+        if ($this->language === 'fr' && $this->isReliquaryMessage($message)) {
+            $payload['body'] = \VonNeumannGame\I18n\ReliquaryText::french($message->body);
+        }
         if ($includeReadState) {
             $payload['status'] = $message->status;
             $payload['readAt'] = $message->readAt;
@@ -3628,6 +3657,9 @@ final class ApiKernel
         }
 
         if ($warning->type === ProbeDamageWarning::TYPE_SECTOR_OBJECT_DETECTED) {
+            if ($this->language === 'fr' && str_starts_with((string) $warning->objectId, 'drifting-reliquary-')) {
+                $alert['message'] = \VonNeumannGame\I18n\ReliquaryText::french($warning->message);
+            }
             $objectType = $warning->containerId !== '' ? $warning->containerId : 'object';
             $alert['object'] = [
                 'id' => $warning->objectId,

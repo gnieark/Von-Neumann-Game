@@ -11,6 +11,19 @@ final class ProbeItemRepository
 {
     public function __construct(private readonly PDO $pdo) {}
 
+    public function reliquaries(): ReliquaryRepository
+    {
+        return new ReliquaryRepository($this->pdo);
+    }
+
+    /** @return list<ProbeItem> */
+    public function reliquariesForProbe(int $probeId): array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM probe_items WHERE probe_id=? AND type=? ORDER BY uid');
+        $stmt->execute([$probeId, ProbeItem::TYPE_RELIQUARY]);
+        return array_map($this->hydrate(...), $stmt->fetchAll(PDO::FETCH_ASSOC));
+    }
+
     public function create(int $probeId, string $type, string $name, float $containerSpace, array $metadata = [], ?int $storageContainerId = null, ?string $uid = null): ProbeItem
     {
         if ($type === ProbeItem::TYPE_BIOLOGICAL_ARCHIVE) { \VonNeumannGame\Domain\BiologicalArchive::origin($metadata); }
@@ -45,6 +58,9 @@ final class ProbeItemRepository
             ] + ItemMetadataColumns::parameters($metadata));
 
             $id = (int) $this->pdo->lastInsertId();
+            if ($type === ProbeItem::TYPE_RELIQUARY) {
+                $this->reliquaries()->recordLocation($uid, 'onboard', $probeId);
+            }
             $this->touchContainers([$storageContainerId]);
             return $this->findById($id) ?? throw new \RuntimeException('Probe item creation failed.');
         });
@@ -117,13 +133,17 @@ final class ProbeItemRepository
         return $stmt->fetchColumn() !== false;
     }
 
-    public function delete(ProbeItem $item): void
+    public function delete(ProbeItem $item, string $reliquaryLocation = 'detached'): void
     {
-        (new \VonNeumannGame\Database\StorageTransaction($this->pdo))->run(function () use ($item): void {
+        (new \VonNeumannGame\Database\StorageTransaction($this->pdo))->run(function () use ($item, $reliquaryLocation): void {
             $this->lockContainers([$item->storageContainerId]);
             $this->assertUnreserved($item);
             $stmt = $this->pdo->prepare('DELETE FROM probe_items WHERE id = :id');
             $stmt->execute(['id' => $item->id]);
+            if ($item->type === ProbeItem::TYPE_RELIQUARY) {
+                if ($stmt->rowCount() !== 1) { throw new \LogicException('Reliquary already removed.'); }
+                $this->reliquaries()->recordLocation($item->uid, $reliquaryLocation);
+            }
             $this->touchContainers([$item->storageContainerId]);
         });
     }

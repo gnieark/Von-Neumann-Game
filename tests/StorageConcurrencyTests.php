@@ -270,6 +270,7 @@ try{
     require __DIR__ . '/Support/ProbeLootingTransferConcurrencyTests.php';
     require __DIR__ . '/Support/StorageRetryConcurrencyTests.php';
     require __DIR__ . '/Support/OracleArchiveConcurrencyTests.php';
+    require __DIR__ . '/Support/ReliquaryConcurrencyTests.php';
 }finally{
     // Remove only tables bearing this run's unpredictable prefix.
     if($tables!==[]){

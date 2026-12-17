@@ -237,9 +237,7 @@ final class ProbeMovementService
             $this->createIntelligentLifeAlerts($probe, $movement);
             $this->createDormantConstructAlerts($probe, $movement);
             $this->createOthersArrivalAlerts($probe, $movement);
-            if (!$alreadyVisited) {
-                $this->startIntelligentLifeScenarios($probe, $movement);
-            }
+            $this->startIntelligentLifeScenarios($probe, $movement, $alreadyVisited);
             $this->scheduleBlackHoleTrapIfNeeded($probe);
 
             return $this->probes->findById($probe->id) ?? $probe;
@@ -506,7 +504,7 @@ final class ProbeMovementService
         }
     }
 
-    private function startIntelligentLifeScenarios(NeumannProbe $probe, ProbeMovement $movement): void
+    private function startIntelligentLifeScenarios(NeumannProbe $probe, ProbeMovement $movement, bool $alreadyVisited): void
     {
         if ($this->sectors === null || $this->missions === null) {
             return;
@@ -514,6 +512,7 @@ final class ProbeMovementService
 
         $sector = $this->sectors->getOrCreateSector($movement->target);
         foreach ($this->intelligentLifePlanets($sector->getObjects()) as $planet) {
+            if ($alreadyVisited && !str_starts_with($planet->getId(), ReliquaryService::PLANET_PREFIX)) { continue; }
             $this->missions->startIntelligentLifeScenario($probe, $movement->target, $planet, $movement->id);
         }
     }

@@ -2210,6 +2210,11 @@ button.account-menu-item {
     gap: 12px;
 }
 
+#active-deliveries .probe-message-header {
+    flex-wrap: wrap;
+    align-items: center;
+}
+
 .probe-message-sender {
     font-weight: 800;
 }

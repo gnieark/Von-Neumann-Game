@@ -2,7 +2,7 @@ openapi: 3.0.3
 # Internal SQL stock lifecycle/forgotten-Manny migration does not alter public stock representations.
 info:
   title: Von Neumann Game API
-  version: '158'
+  version: '159'
   description: >
     Authenticated endpoints are rate-limited per bearer token using a shared
     sliding window. Whenever the rate limiter is consulted and available,
@@ -390,7 +390,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiVersionResponse'
               example:
-                apiVersion: 158
+                apiVersion: 159
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
   /api/session:
@@ -1181,7 +1181,15 @@ paths:
     get:
       tags: [missions]
       summary: List active player missions
-      description: Returns missions currently assigned to the authenticated player.
+      description: >
+        Returns active missions for the authenticated player. A first_contact.ancestral_reliquary
+        delivery is shared by the first volunteer and every player who takes the unique item
+        aboard, including after a refusal or a successful looting transfer. Each receives
+        their own mission with metadata.destinationSector.relative in their own frame.
+        Abandonment is individual. A new acquisition reactivates an abandoned mission
+        while the delivery is open. Destruction releases the item into space, except that
+        black-hole entrapment consumes it and fails the delivery for all active participants.
+        Atmospheric drops remain ordinary drops and do not resolve this scenario yet.
       responses:
         '200':
           description: Active missions
@@ -1635,7 +1643,12 @@ paths:
         which must also be the replying probe's current sector. Unknown senders cannot
         receive replies. Any failure preserves the form and creates no reply.
         Concurrent or repeated replies after closure return 409. Every choice closes
-        the form, including a postponement. This endpoint does not trigger mission logic.
+        the form, including a postponement. For a Reliquary offer only, accept claims
+        the delivery, closes all competing offers, launches one ancestral_reliquary
+        and sends the relative destination and a detection alert. The other choices
+        are decline (no further offers to this player) and later (new form on a
+        subsequent arrival if still available). Ordinary forms and free text cannot
+        claim this delivery. Planet messages and labels may be localized.
       parameters:
         - $ref: '#/components/parameters/ProbeId'
         - $ref: '#/components/parameters/ProbeMessageId'
@@ -2357,7 +2370,8 @@ paths:
         Discards stored metals/non-metal materials by amount, ejects an idle onboard Manny
         into the current sector, deploys a scut_relay item as an inactive SCUT
         relay in the current sector, or adds other supported crafted items to an
-        aggregated drifting-item stack in the current sector. Non-persisted core
+        aggregated drifting-item stack in the current sector. An ancestral_reliquary
+        drifts individually and can be recovered by any player's Manny. Non-persisted core
         equipment and additional containers cannot be jettisoned. The external
         deuterium tank is not jettisonable.
       parameters:
@@ -5000,7 +5014,8 @@ paths:
         Discards stored metals/non-metal materials by amount, ejects an idle onboard Manny
         into the current sector, deploys a scut_relay item as an inactive SCUT
         relay in the current sector, or adds other supported crafted items to an
-        aggregated drifting-item stack in the current sector. Non-persisted core
+        aggregated drifting-item stack in the current sector. An ancestral_reliquary
+        drifts individually and can be recovered by any player's Manny. Non-persisted core
         equipment and additional containers cannot be jettisoned. The external
         deuterium tank is not jettisonable.
       parameters:
@@ -6633,6 +6648,8 @@ components:
         A permanent technical failure (or an uncertain execution recovered after a crash) abandons delivery
         with technical_failure. Cleanup and automatic return may be deferred while SQL is unavailable;
         a failed transfer is never retried as a delivery.
+        Destruction of a Manny during a storage transfer releases an ancestral_reliquary
+        at the source without granting participation to the intended recipient.
         Released cargo includes reservations freed earlier; it is never delivered by that invalidated transfer.
         A surviving actor returns through the existing returning/waiting_for_space lifecycle.
       type: object
@@ -7257,7 +7274,7 @@ components:
           description: Stable public mission id.
         type:
           type: string
-          description: Mission family identifier, chosen by the event that creates the mission. First-contact intelligent-life scenarios currently use `first_contact.return_to_space_program`.
+          description: Mission family identifier, chosen by the event that creates the mission. First contact scenarios include first_contact.return_to_space_program, first_contact.oracle and first_contact.ancestral_reliquary.
         title:
           type: string
         description:
@@ -8670,7 +8687,7 @@ components:
           type: string
         type:
           type: string
-          enum: [atomic_3d_printer, manny, waypoint_bookmark, steel_bar, steel_plate, additional_container, micro_conductor, ceramic_insulator, crystal_substrate, dopant_matrix, integrated_circuit, electric_motor, battery_pack, linear_actuator, atomic_printer_part, deuterium_engine, solar_panel, scut_relay, scut_transit_beacon, thermal_protection_shell, parachute_pack, descent_guidance_module, atmospheric_drop_kit, biological_archive]
+          enum: [atomic_3d_printer, manny, waypoint_bookmark, steel_bar, steel_plate, additional_container, micro_conductor, ceramic_insulator, crystal_substrate, dopant_matrix, integrated_circuit, electric_motor, battery_pack, linear_actuator, atomic_printer_part, deuterium_engine, solar_panel, scut_relay, scut_transit_beacon, thermal_protection_shell, parachute_pack, descent_guidance_module, atmospheric_drop_kit, biological_archive, ancestral_reliquary]
         name:
           type: string
         containerSpace:
@@ -8708,7 +8725,7 @@ components:
           type: string
         type:
           type: string
-          enum: [atomic_3d_printer, manny, waypoint_bookmark, steel_bar, steel_plate, additional_container, micro_conductor, ceramic_insulator, crystal_substrate, dopant_matrix, integrated_circuit, electric_motor, battery_pack, linear_actuator, atomic_printer_part, deuterium_engine, solar_panel, scut_relay, scut_transit_beacon, thermal_protection_shell, parachute_pack, descent_guidance_module, atmospheric_drop_kit, biological_archive]
+          enum: [atomic_3d_printer, manny, waypoint_bookmark, steel_bar, steel_plate, additional_container, micro_conductor, ceramic_insulator, crystal_substrate, dopant_matrix, integrated_circuit, electric_motor, battery_pack, linear_actuator, atomic_printer_part, deuterium_engine, solar_panel, scut_relay, scut_transit_beacon, thermal_protection_shell, parachute_pack, descent_guidance_module, atmospheric_drop_kit, biological_archive, ancestral_reliquary]
         name:
           type: string
         currentTask:
@@ -9760,7 +9777,7 @@ components:
           description: Source civilization for biological archives. Distinct origins have distinct drifting object IDs.
         itemType:
           type: string
-          enum: [waypoint_bookmark, steel_bar, steel_plate, micro_conductor, ceramic_insulator, crystal_substrate, dopant_matrix, integrated_circuit, electric_motor, battery_pack, linear_actuator, atomic_printer_part, deuterium_engine, solar_panel, scut_relay, scut_transit_beacon, thermal_protection_shell, parachute_pack, descent_guidance_module, atmospheric_drop_kit, biological_archive]
+          enum: [waypoint_bookmark, steel_bar, steel_plate, micro_conductor, ceramic_insulator, crystal_substrate, dopant_matrix, integrated_circuit, electric_motor, battery_pack, linear_actuator, atomic_printer_part, deuterium_engine, solar_panel, scut_relay, scut_transit_beacon, thermal_protection_shell, parachute_pack, descent_guidance_module, atmospheric_drop_kit, biological_archive, ancestral_reliquary]
           description: Present only for drifting item stacks.
         quantity:
           type: integer

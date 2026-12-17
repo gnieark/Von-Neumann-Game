@@ -64,7 +64,7 @@ require_once __DIR__ . '/CraftingRetryFixture.php';
         [$probe,$manny] = miningAtomicActor($f,'failed-waiting',$sector);
         $manny->locationType='sector'; $manny->sector=$sector; $manny->storageContainerId=null;
         $manny->currentTask='waiting_for_space'; $manny->taskStartedAt=gmdate('c',time()-100); $manny->taskEndsAt=null;
-        $reserved=['type'=>'steel_plate','name'=>'Plate','quantity'=>1,'containerSpace'=>0.01];
+        $reserved=['objectId'=>'drifting-item-steel_plate','type'=>'steel_plate','name'=>'Plate','quantity'=>1,'containerSpace'=>0.01];
         $manny->taskPayload=['reason'=>'return_to_probe','reservedItem'=>$reserved,
             \VonNeumannGame\Domain\Manny::WAITING_FOR_SPACE_SINCE_PAYLOAD_KEY=>$manny->taskStartedAt,
             \VonNeumannGame\Domain\Manny::TASK_SCHEDULED_RUN_AT_PAYLOAD_KEY=>gmdate('c',time()-1)]; $f['mannies']->save($manny);

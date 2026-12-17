@@ -24,6 +24,24 @@ use VonNeumannGame\Repository\StorageContainerRepository;
 
 final class ProbeStorageService
 {
+    public function recordReliquaryLocation(string $uid, string $kind, ?int $probeId = null): void
+    {
+        $this->items->reliquaries()->recordLocation($uid, $kind, $probeId);
+    }
+
+    /** Caller owns the terminal loss transaction, after all incoming and outgoing actions are drained. */
+    public function releaseReliquaries(NeumannProbe $probe, bool $absorbed): array
+    {
+        $released = [];
+        foreach ($this->items->reliquariesForProbe($probe->id) as $item) {
+            $this->items->delete($item, $absorbed ? 'black_hole_trap' : 'drifting');
+            if (!$absorbed) {
+                $released[] = \VonNeumannGame\Sector\SectorDriftingItem::reliquary($item->uid, $item->containerSpace);
+            }
+        }
+        return $released;
+    }
+
     private const ATOMIC_PRINTER_SPACE = 0.3;
     private const ATOMIC_PRINTER_TASK = 'atomic_printing';
     private const EPSILON = 0.00001;

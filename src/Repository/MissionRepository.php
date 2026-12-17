@@ -153,10 +153,11 @@ final class MissionRepository
         $stmt = $this->pdo->prepare(
             'UPDATE probe_missions
              SET status = :status, abandoned_at = :abandoned_at, updated_at = :updated_at
-             WHERE id = :id'
+             WHERE id = :id AND status = :active'
         );
         $stmt->execute([
             'id' => $mission->id,
+            'active' => Mission::STATUS_ACTIVE,
             'status' => Mission::STATUS_ABANDONED,
             'abandoned_at' => $now,
             'updated_at' => $now,

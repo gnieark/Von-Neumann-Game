@@ -2,6 +2,14 @@
 
 Toutes les modifications notables de Von Neumann Game seront documentées ici, avec une attention particulière aux changements qui peuvent impacter les frontends et les intégrations API.
 
+## 2026-12-17
+
+### Added
+
+- API **v159** — Premier lot de la livraison du Reliquaire ancestral. Le premier volontaire et les porteurs successifs partagent une livraison. Chaque joueur voit la destination dans son référentiel et peut abandonner individuellement. Une manny récupère l’objet unique en un trajet. Don, pillage et destruction de la sonde préservent son identité. Un trou noir engloutit l’objet et fait échouer la livraison. Le largage atmosphérique reste possible et ne résout pas encore la mission.
+- Dans la messagerie, chaque livraison active indique le secteur de destination et propose un abandon individuel. Si une manny est détruite en cours de transfert entre deux stockages, le Reliquaire reste à la source.
+- Le poids de création reste à zéro. Appliquer la migration explicite `scripts/one-shot-scripts/migrate-reliquary-missions.php` avant la mise à jour des serveurs et des workers. Le placement manuel est indépendant via `scripts/one-shot-scripts/create-reliquary-mission.php`. Les deux scripts proposent une simulation par défaut et une aide avec `--help`.
+
 ## 2026-12-15
 
 ### Added

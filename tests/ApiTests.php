@@ -4866,7 +4866,7 @@ $test->assertEquals(404, $missingDefaultProbe->status, 'PATCH /api/probe/{probeI
 
 $apiVersion = $kernel->handle('GET', '/api/version');
 $test->assertEquals(200, $apiVersion->status, 'GET /api/version is public');
-$test->assertEquals(158, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
+$test->assertEquals(159, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
 $test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiDocument['info']['version'] ?? null, 'main OpenAPI version matches the public API version');
 $test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiOthersDocument['info']['version'] ?? null, 'Others OpenAPI version matches the public API version');
 $test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiOthersControlDocument['info']['version'] ?? null, 'Others control OpenAPI version matches the public API version');
@@ -12712,6 +12712,7 @@ require __DIR__ . '/Support/DetachedContainerMannyTests.php';
 require __DIR__ . '/Support/MiningDeliveryRangeTests.php';
 require __DIR__ . '/Support/DormantContainerTests.php';
 require __DIR__ . '/Support/TransferLoadPlannerTests.php';
+require __DIR__ . '/Support/ReliquaryApiTests.php';
 require_once __DIR__ . '/Support/PersistenceArchitecture.php';
 $test->assertEquals([], PersistenceArchitecture::audit($root), 'migrated persistence boundaries pass the PHP token architecture guard');
 $test->assert(PersistenceArchitecture::violations('<?php use PDO as Connection; new Connection();', false) !== [], 'architecture guard rejects aliased PDO dependencies');
