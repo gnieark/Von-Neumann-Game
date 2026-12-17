@@ -117,6 +117,18 @@ final class AppFactory
         );
     }
 
+    public function reliquaryPlacement(PDO $pdo, SectorService $sectors, SectorFileRepository $files): \VonNeumannGame\Service\ReliquaryPlacement
+    {
+        $effects = new \VonNeumannGame\Repository\Storage\SectorEffectRepository($pdo);
+        return new \VonNeumannGame\Service\ReliquaryPlacement(
+            new \VonNeumannGame\Repository\ReliquaryRepository($pdo),
+            new \VonNeumannGame\Repository\ReliquaryPlacementRepository($pdo),
+            new \VonNeumannGame\Database\StorageTransaction($pdo, maxAttempts: 1),
+            $effects, new \VonNeumannGame\Service\SectorEffectService($effects, new ScheduledEventRepository($pdo), $sectors),
+            $sectors, $files,
+        );
+    }
+
     public function databaseFactory(?string $configPath = null): DatabaseConnectionFactory
     {
         return new DatabaseConnectionFactory(
@@ -136,7 +148,7 @@ final class AppFactory
         return $pdo;
     }
 
-    public function apiKernel(?PDO $pdo = null): ApiKernel
+    public function apiKernel(?PDO $pdo = null, string $language = 'en'): ApiKernel
     {
         $pdo ??= $this->pdo();
         (new \VonNeumannGame\Repository\StorageMigrationRepository($pdo))->assertReady();
@@ -172,7 +184,8 @@ final class AppFactory
         $storage = new ProbeStorageService($storageContainers, $items, $mannies, $probes, $gameplayConfig, $improvements);
         $auth = new AuthService($players, $authMethods, $probes, $sessions, $visitedSectors, $storage, (int) ($appConfig['sessionTtlDays'] ?? 7), $mannies, $apiKeys, $sectorService, gameplayConfig: $gameplayConfig, universeConfig: $universeConfig);
         $durations = new MovementDurationCalculator(Config::getArray($gameplayConfig, 'movement'));
-        $missionService = new MissionService($missions, $messages, $gameplayConfig, (string) ($appConfig['worldSeed'] ?? 'default-world'), $sectorService, $probes, $players, $damageWarnings);
+        $missionService = new MissionService($missions, $messages, $gameplayConfig, (string) ($appConfig['worldSeed'] ?? 'default-world'), $sectorService, $probes, $players, $damageWarnings,
+            new \VonNeumannGame\Service\ReliquaryService(new \VonNeumannGame\Repository\ReliquaryRepository($pdo), $messages, $players, $damageWarnings, $sectorService, $gameplayConfig));
         $storageTransaction = new \VonNeumannGame\Database\StorageTransaction($pdo);
         $storageLocks = new \VonNeumannGame\Repository\Storage\StorageLockRepository($pdo);
         $transferRepository = new \VonNeumannGame\Repository\Storage\SectorStorageTransferRepository($pdo);
@@ -191,7 +204,7 @@ final class AppFactory
         $bookmarks = new WaypointBookmarkService($items, $sectorService);
         $mannyService = new MannyService($mannies, $probes, $sectorService, $items, $storage, $gameplayConfig, $bookmarks, $missionService, $scut, $damageWarnings, $improvements, scheduledEvents: $scheduledEvents, movements: $movements, asteroidTrajectories: $asteroidTrajectoryRepository, germinationDepots: $germinationDepots, sectorStorageTransfers: $mannyStorageTransfers, probeInspections: $probeInspections);
         $asteroidTrajectoryService = new AsteroidTrajectoryService($asteroidTrajectoryRepository, $probes, $scheduledEvents, $sectorService, $gameplayConfig, $universeConfig, $damageWarnings, $others, $mannyService, $germinationDepots, $mannyStorageTransfers);
-        $observations = new SectorObservationService($sectorService, $visitedSectors, config: $gameplayConfig, mannies: $mannies, asteroidTrajectories: $asteroidTrajectoryRepository, asteroidTrajectoryService: $asteroidTrajectoryService);
+        $observations = new SectorObservationService($sectorService, $visitedSectors, config: $gameplayConfig, mannies: $mannies, asteroidTrajectories: $asteroidTrajectoryRepository, asteroidTrajectoryService: $asteroidTrajectoryService, language: $language);
         $reinstantiation = new ProbeReinstantiationService(new \VonNeumannGame\Repository\ProbeReinstantiationRepository($pdo), $players, $probes, $mannies, $visitedSectors, $storage, $sectorService, $damageWarnings, gameplayConfig: $gameplayConfig, universeConfig: $universeConfig, sectorChanges: new \VonNeumannGame\Service\OthersSectorService(new \VonNeumannGame\Repository\Storage\SectorEffectRepository($pdo), $sectorEffects, $sectorService), mannyService: $mannyService);
         $movementService = new ProbeMovementService($probes, $movements, $visitedSectors, $scheduledEvents, $sectorService, mannies: $mannies, storage: $storage, damageWarnings: $damageWarnings, missions: $missionService, improvements: $improvements, reinstantiation: $reinstantiation, scut: $scut, durations: $durations, worldSeed: (string) ($appConfig['worldSeed'] ?? 'default-world'), gameplayConfig: $gameplayConfig, others: $others, sectorStorageTransfers: $mannyStorageTransfers);
         $redisConfig = $this->redisConfig();
@@ -206,7 +219,7 @@ final class AppFactory
             : null;
 
         $othersService = new OthersService($others, $scheduledEvents, $reinstantiation, new \VonNeumannGame\Repository\Others\OthersPersistence($pdo), $gameplayConfig, sectors: $sectorService, probes: $probes, alerts: $damageWarnings, mannies: $mannies, items: $items, scut: $scut, players: $players, germinationDepots: $germinationDepots, storageTransfers: $storageTransfers, mannyStorageTransfers: $mannyStorageTransfers);
-        return new ApiKernel($auth, $players, $probes, $observations, $movementService, $visitedSectors, $mannyService, $items, $storage, $messages, $logbook, $damageWarnings, $forum, $missionService, $reinstantiation, $scut, $gameplayConfig, $improvements, $rateLimiter, $asteroidTrajectoryService, $others, new \VonNeumannGame\Service\OthersCommandService($storageTransaction, new OthersIdempotencyRepository($pdo), new OthersAuditRepository($pdo)), $othersService, new AutonomousUnitObservationService($mannies, $others), sectorStorageTransfers: $mannyStorageTransfers, probeCommands: new \VonNeumannGame\Repository\ProbeCommandRepository($pdo), probeLootingStorage: $this->probeLootingStorageService($pdo));
+        return new ApiKernel($auth, $players, $probes, $observations, $movementService, $visitedSectors, $mannyService, $items, $storage, $messages, $logbook, $damageWarnings, $forum, $missionService, $reinstantiation, $scut, $gameplayConfig, $improvements, $rateLimiter, $asteroidTrajectoryService, $others, new \VonNeumannGame\Service\OthersCommandService($storageTransaction, new OthersIdempotencyRepository($pdo), new OthersAuditRepository($pdo)), $othersService, new AutonomousUnitObservationService($mannies, $others), sectorStorageTransfers: $mannyStorageTransfers, probeCommands: new \VonNeumannGame\Repository\ProbeCommandRepository($pdo), probeLootingStorage: $this->probeLootingStorageService($pdo), language: $language);
     }
 
     public function schedulerService(?PDO $pdo = null): SchedulerService
@@ -239,7 +252,8 @@ final class AppFactory
         $scutRelays = new ScutRelayRepository($pdo);
         $scutNetworks = new ScutNetworkRepository($pdo);
         $scut = new ScutNetworkService($scutRelays, $scutNetworks, $probes);
-        $missionService = new MissionService($missions, $messages, $gameplayConfig, (string) ($appConfig['worldSeed'] ?? 'default-world'), $sectorService, $probes, $players, $damageWarnings);
+        $missionService = new MissionService($missions, $messages, $gameplayConfig, (string) ($appConfig['worldSeed'] ?? 'default-world'), $sectorService, $probes, $players, $damageWarnings,
+            new \VonNeumannGame\Service\ReliquaryService(new \VonNeumannGame\Repository\ReliquaryRepository($pdo), $messages, $players, $damageWarnings, $sectorService, $gameplayConfig));
         $storageTransaction = new \VonNeumannGame\Database\StorageTransaction($pdo);
         $storageLocks = new \VonNeumannGame\Repository\Storage\StorageLockRepository($pdo);
         $transferRepository = new \VonNeumannGame\Repository\Storage\SectorStorageTransferRepository($pdo);

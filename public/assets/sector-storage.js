@@ -55,6 +55,7 @@
 
     function itemTypeLabel(type) {
         return {
+            "ancestral_reliquary": tr("ancestralReliquary", "Ancestral Reliquary"),
             "atomic_3d_printer": tr("atomicPrinter", "Atomic printer"),
             "waypoint_bookmark": tr("waypointBookmark", "Waypoint bookmark"),
             "steel_bar": tr("steelBar", "Steel bar"),

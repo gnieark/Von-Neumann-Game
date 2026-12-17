@@ -748,6 +748,25 @@ final class OthersRepository
         return $stmt->fetchAll();
     }
 
+    /** @return list<array{actionId:string,shipId:string,targetId:string}> */
+    public function findMissileEngagementsByFleetId(int $fleetId): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT ac.public_id AS action_id, s.public_id AS ship_id, l.target_public_id AS target_id
+             FROM missile_launches l
+             JOIN others_actions ac ON ac.id = l.others_action_id
+             JOIN others_ships s ON s.public_id = l.launcher_public_id
+             WHERE s.fleet_id = :fleet_id AND l.launcher_kind = 'others_ship'
+               AND l.status IN ('queued', 'launched') ORDER BY l.id"
+        );
+        $stmt->execute(['fleet_id' => $fleetId]);
+        return array_map(static fn(array $row): array => [
+            'actionId' => (string) $row['action_id'],
+            'shipId' => (string) $row['ship_id'],
+            'targetId' => (string) $row['target_id'],
+        ], $stmt->fetchAll());
+    }
+
     /**
      * Atomically selects and reserves exactly $count available auxiliaries.
      * An empty result means that the full requested swarm was unavailable.

@@ -149,6 +149,12 @@ final class ProbeReinstantiationService
                 });
             }
             $this->persistence->cancelDeferredSchedules($probeId);
+            $released = $this->storage->releaseReliquaries($terminalProbe, $reason === self::TERMINAL_REASON_BLACK_HOLE);
+            if ($released !== []) {
+                $this->sectors->changeObjectsAfterCommit($terminalProbe->currentSector, static function (SectorContent $sector) use ($released): void {
+                    foreach ($released as $object) { $sector->addObject($object); }
+                });
+            }
             $survivors = $this->replacementProbesFor($player, $terminalProbe);
             // Keep the final terminal probe as the public mind-reassignment anchor.
             if ($survivors === []) { return null; }

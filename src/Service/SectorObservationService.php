@@ -49,6 +49,7 @@ final class SectorObservationService
         private readonly ?MannyRepository $mannies = null,
         private readonly ?AsteroidTrajectoryRepository $asteroidTrajectories = null,
         private readonly ?AsteroidTrajectoryService $asteroidTrajectoryService = null,
+        private readonly string $language = 'en',
     ) {
         $this->grid = $grid ?? new SectorGrid();
         $this->scanConfig = Config::getArray($config, 'scan', $config);
@@ -319,6 +320,13 @@ final class SectorObservationService
 
         if ($object instanceof SectorDriftingItem) {
             $data['itemType'] = $object->getItemType();
+            if ($object->getItemType() === \VonNeumannGame\Domain\ProbeItem::TYPE_RELIQUARY) {
+                $data['summary'] = $object->getDescription();
+                if ($this->language === 'fr') {
+                    $data['name'] = 'Reliquaire ancestral';
+                    $data['summary'] = 'Un étrange coffret hermétiquement scellé, couvert d’inscriptions indéchiffrables. Sa fabrication témoigne d’une maîtrise technologique qui semble avoir disparu depuis longtemps.';
+                }
+            }
             if ($object->getOriginPlanetId() !== null) { $data['originPlanetId'] = $object->getOriginPlanetId(); }
             $data['quantity'] = $object->getQuantity();
             $data['containerSpace'] = $object->getContainerSpace();

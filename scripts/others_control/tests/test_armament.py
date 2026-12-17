@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 import unittest
 
-from scripts.others_control.defense_etoile.armament import FleetArmamentCoordinator
-from scripts.others_control.defense_etoile.geometry import NEIGHBOR_OFFSETS, add_coordinates
-from scripts.others_control.defense_etoile.models import CycleResult
+from others_control.strategies.defense_etoile.armament import FleetArmamentCoordinator
+from others_control.game_api.geometry import NEIGHBOR_OFFSETS, add_coordinates
+from others_control.strategies.defense_etoile.models import CycleResult
 from scripts.others_control.tests.support import FakeApi, auxiliary, missile_item, ship
 
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 import copy
 import tempfile
 import unittest
@@ -7,13 +9,13 @@ from unittest.mock import Mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from scripts.others_control.defense_etoile.commands import CommandExecutor
-from scripts.others_control.defense_etoile.controller import DefenseEtoileAttente
-from scripts.others_control.defense_etoile.depot_guards import DepotGuardCoordinator
-from scripts.others_control.defense_etoile.engagement import EngagementCoordinator
-from scripts.others_control.defense_etoile.errors import ApiRequestError, ConfigurationError
-from scripts.others_control.defense_etoile.models import CycleResult, DefensePolicy
-from scripts.others_control.defense_etoile.observation import ScoutObserver
+from others_control.strategies.defense_etoile.commands import CommandExecutor
+from others_control.strategies.defense_etoile.controller import DefenseEtoileAttente
+from others_control.strategies.defense_etoile.depot_guards import DepotGuardCoordinator
+from others_control.strategies.defense_etoile.engagement import EngagementCoordinator
+from others_control.game_api.errors import ApiRequestError, ConfigurationError
+from others_control.strategies.defense_etoile.models import CycleResult, DefensePolicy
+from others_control.strategies.defense_etoile.observation import ScoutObserver
 from scripts.others_control.tests.support import auxiliary, detailed_scan, missile_item, observed_manny, sector, ship
 from scripts.others_control.tests.test_relocation import RelocationApi
 

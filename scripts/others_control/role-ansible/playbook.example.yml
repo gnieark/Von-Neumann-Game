@@ -1,0 +1,6 @@
+---
+- name: Installer Others control
+  hosts: others_control
+  become: true
+  roles:
+    - role: '{{ playbook_dir }}'

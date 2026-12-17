@@ -14,6 +14,8 @@ Le format courant exige une provenance. Il n’existe pas de déduction automati
 
 La migration couvre les archives dans les inventaires des sondes, les conteneurs détachés ou déposés, les dépôts, les inventaires Others, les ingrédients réservés et les amas dérivants. Elle recalcule les livraisons des missions Oracle actives à partir des archives déposées et de leurs destinations admissibles. Les missions déjà terminées, échouées ou abandonnées conservent leur historique ; aucun Oracle acquis n’est retiré. Les anciennes alertes restent des traces historiques et ne sont pas réécrites.
 
+Une réparation distincte des 11 alertes erronées identifiées chez Chris est disponible dans `scripts/one-shot-scripts/correct-chris-oracle-alerts.php`. Elle utilise les provenances déjà migrées et le référentiel du joueur pour corriger les coordonnées de retour. L’alerte du conteneur mélangé distingue ses deux origines et une archive livrée par mission. Le script ne modifie que `message`, sous transaction avec verrouillage et vérification des autres champs ; aucune maintenance du jeu n’est nécessaire. Il simule par défaut ; l’application exige `--apply --backup=NEW_JSON`. Une réexécution ne propose aucun changement. Les textes originaux et les attributions utilisées sont conservés dans la sauvegarde privée.
+
 Avant de changer de version, terminer ou rappeler avec l’ancien code les tâches contenant des archives et laisser appliquer leurs effets de secteur. La migration refuse les événements encore `pending`, `running` ou `failed` dont le contenu mentionne des archives, les effets non appliqués et les trajectoires actives transportant des archives dans leurs snapshots. Un événement historique en échec doit être examiné avant toute modification de son statut.
 
 Arrêter ensuite les écritures de l’API et des workers, sauvegarder le monde SQL et les secteurs, puis utiliser le nouveau code sous maintenance. Tous les chemins ci-dessous sont des exemples à adapter à la machine concernée. Le chemin d’univers doit désigner les secteurs de la même base, pas ceux du développement.
@@ -29,7 +31,7 @@ La simulation ne modifie ni SQL ni les secteurs. Le rapport contient les proposi
 
 Une proposition historique requiert un Manny encore rattaché à la sonde identifiée, une récupération horodatée après l’arrivée et avant tout autre départ, et un premier contact avec une seule mission candidate de ce joueur dans ce secteur. C’est une reconstruction à examiner dans `inferences`, pas une preuve de provenance enregistrée à l’époque. Un crédit historique à retirer exige aussi des alertes de livraison conservées reliées aux conteneurs disponibles. L’absence de preuves bloque l’application.
 
-Les anciens amas dérivants exigent une attribution explicite : la présence d’une planète Oracle à proximité ne prouve pas que les archives n’ont pas été larguées depuis un autre monde. Fournir les attributions vérifiées dans un fichier JSON :
+Par défaut, les anciens amas dérivants exigent une attribution explicite : la présence d’une planète Oracle à proximité ne prouve pas que les archives n’ont pas été larguées depuis un autre monde. Fournir les attributions vérifiées dans un fichier JSON :
 
 ```json
 {
@@ -42,7 +44,18 @@ Les anciens amas dérivants exigent une attribution explicite : la présence d�
 }
 ```
 
-Les clés d’amas à renseigner figurent dans `issues`. Les archives individuelles non résolues sont identifiées par UID. Une provenance canonique déjà présente n’est pas écrasée par ces attributions. Un amas ancien contenant potentiellement plusieurs origines exige une réparation explicite préalable ; ne pas lui inventer une origine unique.
+Les clés d’amas à renseigner figurent dans `issues`. Les archives individuelles non résolues sont identifiées par UID. Une provenance canonique déjà présente n’est pas écrasée par ces attributions.
+
+Si l’opérateur accepte une approximation pour débloquer les données anciennes, ajouter **`--assign-nearest`** à la simulation puis à l’application. Les provenances canoniques, attributions explicites et reconstructions historiques gardent la priorité. Pour chaque objet restant, la migration cherche les dernières arrivées avant récupération de la sonde porteuse/déposante et de la sonde actuelle du Manny récupérateur. Si cet historique manque, elle utilise le secteur du conteneur ou la position actuelle de la sonde. Elle privilégie les missions du propriétaire créées avant la récupération, y compris les missions terminées ; à défaut, elle cherche parmi celles des autres joueurs. La planète de dépôt est exclue des origines candidates.
+
+La candidate la plus proche est choisie avec la distance de `SectorGrid` ; à égalité, le plus petit identifiant de mission tranche. Un amas reçoit une seule origine, celle de la mission Oracle la plus proche de son secteur parmi tous les joueurs. Sans position exploitable ou mission candidate, le cas reste bloquant. Ces choix sont des réparations administratives, pas des preuves historiques. Le rapport `approximations` conserve la référence utilisée, la mission choisie, la distance, les alternatives à égalité et la quantité de chaque amas. Cette option ne contourne ni les contrôles des tâches en cours ni ceux des livraisons. Elle ne change pas le comportement du jeu ni les Oracles déjà acquis.
+
+Exemple avec approximation autorisée :
+
+```bash
+php scripts/one-shot-scripts/migrate-archive-provenance.php \
+  --assign-nearest --dry-run --report=/chemin/prive/archives-proximite.json
+```
 
 Relancer la simulation avec `--assignments=/chemin/prive/archives-attributions.json`, puis, après examen d’un rapport sans cas non résolu :
 
@@ -82,4 +95,4 @@ php tests/ArchiveProvenanceMigrationTests.php
 php tests/StorageConcurrencyTests.php
 ```
 
-Les tests Oracle couvrent les provenances mélangées, la récupération, la sérialisation des secteurs, les dépôts répétés, deux destinations admissibles et les retours concurrents. La migration est testée sur une base SQLite isolée : refus des ambiguïtés, réparation des crédits actifs, conservation des Oracles acquis, réexécution et restauration SQL/JSON.
+Les tests Oracle couvrent les provenances mélangées, la récupération, la sérialisation des secteurs, les dépôts répétés, deux destinations admissibles et les retours concurrents. La migration est testée sur une base SQLite isolée : refus des ambiguïtés, réparation des crédits actifs, conservation des Oracles acquis, réexécution et restauration SQL/JSON, approximation explicite par proximité, égalités, transferts et priorité aux origines déjà établies.

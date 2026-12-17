@@ -19,6 +19,24 @@ final class SchemaInitializer
         }
     }
 
+    /**
+     * Canonical schema of the separate Python manager database (SQLite only).
+     * Never installed in the game database by initialize(). The packaged SQL is
+     * also consumed by the explicit Python initializer, without PHP on the VM.
+     */
+    public function othersControlStatements(): array
+    {
+        if ($this->driver !== 'sqlite') {
+            throw new \LogicException('The Others control registry requires SQLite.');
+        }
+        $path = dirname(__DIR__, 2) . '/scripts/others_control/others_control/manager/schema.sql';
+        $sql = file_get_contents($path);
+        if ($sql === false) {
+            throw new \RuntimeException('Others control schema unavailable.');
+        }
+        return array_values(array_filter(array_map('trim', explode(';', $sql))));
+    }
+
     /** Also used by the explicit migration; never ALTER an existing database at runtime. */
     public function schedulerConflictColumns(): array
     {
@@ -38,6 +56,43 @@ final class SchemaInitializer
             FOREIGN KEY(event_id) REFERENCES scheduled_events(id) ON DELETE CASCADE
         )";
         return [$this->driver === 'mysql' ? $this->withMysqlEngine($sql) : $sql];
+    }
+
+    public function reliquaryStatements(): array
+    {
+        $id = $this->driver === 'mysql' ? 'INT AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+        $statements = [
+            "CREATE TABLE IF NOT EXISTS reliquary_deliveries (
+                id $id, status VARCHAR(16) NOT NULL DEFAULT 'available',
+                volunteer_id INTEGER NULL, item_uid VARCHAR(64) NULL UNIQUE,
+                accepted_at VARCHAR(32) NULL, failed_at VARCHAR(32) NULL, failure_reason VARCHAR(40) NULL
+            )",
+            "CREATE TABLE IF NOT EXISTS reliquary_worlds (
+                delivery_id INTEGER NOT NULL, world_role VARCHAR(16) NOT NULL,
+                sector_x INTEGER NOT NULL, sector_y INTEGER NOT NULL, sector_z INTEGER NOT NULL,
+                planet_id VARCHAR(96) NOT NULL UNIQUE,
+                PRIMARY KEY(delivery_id, world_role), UNIQUE(sector_x, sector_y, sector_z),
+                FOREIGN KEY(delivery_id) REFERENCES reliquary_deliveries(id)
+            )",
+            "CREATE TABLE IF NOT EXISTS reliquary_contacts (
+                delivery_id INTEGER NOT NULL, player_id INTEGER NOT NULL, decision VARCHAR(16) NOT NULL,
+                message_id INTEGER NULL UNIQUE, last_movement_id INTEGER NULL, informed_at VARCHAR(32) NULL,
+                PRIMARY KEY(delivery_id, player_id),
+                FOREIGN KEY(delivery_id) REFERENCES reliquary_deliveries(id)
+            )",
+            "CREATE TABLE IF NOT EXISTS reliquary_participants (
+                delivery_id INTEGER NOT NULL, player_id INTEGER NOT NULL, mission_id INTEGER NOT NULL UNIQUE,
+                first_carried_at VARCHAR(32) NULL, PRIMARY KEY(delivery_id, player_id),
+                FOREIGN KEY(delivery_id) REFERENCES reliquary_deliveries(id),
+                FOREIGN KEY(mission_id) REFERENCES probe_missions(id) ON DELETE CASCADE
+            )",
+            "CREATE TABLE IF NOT EXISTS reliquary_custody (
+                id $id, delivery_id INTEGER NOT NULL, location_kind VARCHAR(24) NOT NULL,
+                probe_id INTEGER NULL, player_id INTEGER NULL, created_at VARCHAR(32) NOT NULL,
+                UNIQUE(delivery_id, id), FOREIGN KEY(delivery_id) REFERENCES reliquary_deliveries(id)
+            )",
+        ];
+        return $this->driver === 'mysql' ? array_map($this->withMysqlEngine(...), $statements) : $statements;
     }
 
     public function messageExpectedAnswersColumn(): string
@@ -1031,7 +1086,7 @@ final class SchemaInitializer
             "CREATE INDEX IF NOT EXISTS idx_forum_messages_post_recent ON forum_messages(post_id, created_at, id)",
         ];
 
-        $statements = [...$statements, ...$this->detachedMannyStatements(), $this->othersKnownDepotsStatement(), ...$this->sectorStorageStatements(), ...$this->probeLootingStatements(), ...$this->schedulerStorageRecoveryStatements()];
+        $statements = [...$statements, ...$this->detachedMannyStatements(), $this->othersKnownDepotsStatement(), ...$this->sectorStorageStatements(), ...$this->probeLootingStatements(), ...$this->schedulerStorageRecoveryStatements(), ...$this->reliquaryStatements()];
 
         $statements = array_values(array_filter($statements, static fn(string $statement): bool => $statement !== ''));
 

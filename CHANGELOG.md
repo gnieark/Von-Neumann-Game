@@ -2,9 +2,54 @@
 
 Toutes les modifications notables de Von Neumann Game seront documentées ici, avec une attention particulière aux changements qui peuvent impacter les frontends et les intégrations API.
 
+## 2026-12-17
+
+### Added
+
+- API **v159** — Premier lot de la livraison du Reliquaire ancestral. Le premier volontaire et les porteurs successifs partagent une livraison. Chaque joueur voit la destination dans son référentiel et peut abandonner individuellement. Une manny récupère l’objet unique en un trajet. Don, pillage et destruction de la sonde préservent son identité. Un trou noir engloutit l’objet et fait échouer la livraison. Le largage atmosphérique reste possible et ne résout pas encore la mission.
+- Dans la messagerie, chaque livraison active indique le secteur de destination et propose un abandon individuel. Si une manny est détruite en cours de transfert entre deux stockages, le Reliquaire reste à la source.
+- Le poids de création reste à zéro. Appliquer la migration explicite `scripts/one-shot-scripts/migrate-reliquary-missions.php` avant la mise à jour des serveurs et des workers. Le placement manuel est indépendant via `scripts/one-shot-scripts/create-reliquary-mission.php`. Les deux scripts proposent une simulation par défaut et une aide avec `--help`.
+
+## 2026-12-15
+
+### Added
+
+- API **v158** : directive `attaque_brutale` dans le gestionnaire Others. `GET /api/others/fleets/{fleetId}` expose `missileEngagements` (`actionId`, `shipId`, `targetId`) pour retrouver les missiles de la flotte en attente de lancement ou en vol, y compris après destruction de leur tireur. Les trois contrats OpenAPI, la version publique et les tests associés sont synchronisés ; aucun changement de structure SQL.
+- Others control **0.5.0** : attaque d'un secteur unique par les escorteurs, sondes avant Mannies, quota partagé de trois missiles acceptés par cible et suivi jusqu'à résolution confirmée. Le porteur intercepte les menaces visant d'abord lui-même puis les escorteurs (un missile par missile hostile, trois par astéroïde), ravitaille les escorteurs à trois missiles et réserve trois missiles défensifs. Pas de production, de moisson, de poursuite ni de délai d'expiration pendant l'assaut. Livraisons échouées réaffectables à un autre auxiliaire.
+- Retraite définitive de l'assaut à 15 % d'intégrité du porteur, perte de tous les escorteurs ou pénurie offensive : destination aléatoire persistée à quinze secteurs, porteur prioritaire sans attente des escorteurs immobilisés, saut voisin en cas de trou noir. À l'arrivée, défense étoile et régénération sans nouvel assaut automatique ; destruction du porteur terminale. Une nouvelle attaque exige l'arrêt de la directive puis une nouvelle soumission.
+
+### Changed
+
+- Points de reprise tactiques au format **v3**. Migration explicite v1/v2 vers v3 avec sauvegarde obligatoire, simulateur par défaut et refus des cycles incomplets/commandes incertaines : `scripts/others_control/migrations/migrate-tactical-state.py`. Le rôle Ansible utilise désormais `others_control_migrate_tactical_state` (ancien paramètre `others_control_migrate_phase2` supprimé). Déployer l'API du jeu v158 avant le paquet 0.5.0 ; les formats anciens ne sont pas acceptés à l'exécution.
+
+## 2026-12-08
+
+### Added
+
+- API **v157** : contrat dédié `docs/openapi-others-control.yaml` pour le gestionnaire Python. Admission REST durable et idempotente, suivi paginé, arrêt, authentification entrante distincte des clés Others, validation stricte et réponses sans secrets. Routes de santé avec heartbeat et verrou du superviseur, disponibilité du jeu informative. Les contrats du jeu et leur exemple de version partagent la version 157 ; leurs routes métier restent inchangées.
+- Others control, phase 4 : paquet 0.4.0, serveur FastAPI/Uvicorn indépendant du superviseur, unités systemd, Nginx HTTPS et rôle Ansible Debian 13. Installation par wheel, conservation du registre et de la clé, contrôle des états et migration explicite de phase 2 sur demande. Tests HTTP et modèles de déploiement ; validation d'installation, idempotence et mise à jour sur VM vierge à réaliser lorsque la VM sera disponible.
+
+## 2026-12-07
+
+### Added
+
+- Others control, phase 3 : installation initiale persistante de `defense_etoile`, rappel des auxiliaires libres et interruption des moissons par les routes existantes, attente des autres tâches, regroupement des unités mobiles, ravitaillement et déplacements par étapes de dix secteurs maximum. Les gardiens restent affectés à leurs dépôts ; l'installation a priorité sur la mobilisation autonome, tout en conservant la défense locale. Suivi des arrivées réelles et reprise des départs partiels ; cible, secteur courant relatif et phases d'attente visibles en administration locale. Scan insuffisant : attente explicite ; danger confirmé : blocage sans substitution de destination. Migration explicite des points de reprise tactiques v1 vers v2 avec sauvegarde obligatoire via `scripts/others_control/migrations/migrate-tactical-state.py`. Paquet Python 0.3.0 ; schéma SQL et contrat API du jeu inchangés.
+
+## 2026-11-30
+
+### Changed
+
+- Others control, phase 2 : registre SQLite local déclaré dans `SchemaInitializer`, initialisation explicite, admission atomique et idempotente, tokens chiffrés, superviseur avec capacité bornée et un verrou par flotte. Budget HTTP partagé par token, attentes interruptibles, arrêt/jonction des processus et reprise des cycles propres. Journal durable des commandes et points de reprise tactiques (interceptions, lasers, retraites et maintien au dépôt) ; une commande incertaine ou un cycle interrompu après mutation bloque la flotte sans réémission automatique. Les commandes locales utilisent les mêmes réservations. Administration par `others-control` ; acheminement initial, API HTTP et déploiement Ansible restent aux phases suivantes. Aucun changement de l'API du jeu ni transformation automatique des états existants.
+
+- Others control, phase 1 : paquet Python installable avec commandes `others-control-defense`, `others-control-check` et `others-control-build-depot`. Client API commun, observateur de journal injecté et boucle de worker séparée des tactiques défense étoile ; anciens points d'entrée supprimés. Configuration TOML commune avec token dans un fichier séparé et chemins persistants indépendants de l'installation ; conversion explicite par `scripts/others_control/migrations/migrate-config.py`, en simulation par défaut. Formats des états de flottes et contrat API du jeu inchangés. Le dossier `role-ansible/` documente le futur déploiement Debian 13 ; serveur HTTP, superviseur et rôle exécutable restent aux phases suivantes.
+
 ## 2026-11-26
 
 ### Fixed
+
+- Alertes Oracle historiques de Chris : migration ciblée `scripts/one-shot-scripts/correct-chris-oracle-alerts.php` des coordonnées de retour à partir des provenances des archives déposées. Le dépôt mélangé indique ses deux origines et une archive par mission. Simulation par défaut, sauvegarde obligatoire à l’application, autres champs des alertes conservés.
+
+- Migration des archives : option explicite `--assign-nearest` pour attribuer aux objets et amas anciens non résolus la planète Oracle plausible la plus proche. Les traces historiques gardent la priorité ; les choix approximatifs, distances et égalités sont consignés dans le rapport. Les Oracles acquis sont préservés. Aucun changement du contrat API.
 
 - API **v156** : les archives biologiques conservent leur planète d’origine (`originPlanetId`) et chaque livraison crédite uniquement la mission Oracle correspondante du joueur. Les conteneurs mélangés sont répartis par civilisation, les livraisons répétées ne doublent plus les crédits et une mission attendant le retour n’absorbe plus les autres archives. Deux destinations admissibles restent possibles. Les retours concurrents ne déclenchent qu’une activation ; `archiveDeliveryState` distingue collecte, retour attendu et états terminaux. L’inventaire Web sépare les origines et les secteurs de destination des missions sont exposés relativement au joueur. Migration explicite SQL/JSON `scripts/one-shot-scripts/migrate-archive-provenance.php`, simulation par défaut, ambiguïtés bloquantes, sauvegarde/restauration sous maintenance et conservation des Oracles acquis. Procédure : `docs/oracle-archive-provenance.md`. Les deux contrats OpenAPI partagent la version 156.
 

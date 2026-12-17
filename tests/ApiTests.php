@@ -570,6 +570,7 @@ $test->assert(is_string($openApi) && str_contains($openApi, '/api/probe/{probeId
 $test->assert(is_string($openApi) && str_contains($openApi, '/api/probe/{probeId}/mannies/{mannyId}/ignite_missile:'), 'main OpenAPI document exposes the canonical Manny missile endpoint');
 $openApiDocument = is_string($openApi) ? yaml_parse($openApi) : false;
 $openApiOthersDocument = is_string($openApiOthers) ? yaml_parse($openApiOthers) : false;
+$openApiOthersControlDocument = yaml_parse_file($root . '/docs/openapi-others-control.yaml');
 $documentedProbeImprovementIds = is_array($openApiDocument)
     ? ($openApiDocument['components']['schemas']['ProbeImprovement']['properties']['id']['enum'] ?? [])
     : [];
@@ -4231,8 +4232,21 @@ $pdo->prepare("INSERT INTO others_inventory_items (public_id,ship_id,type,contai
 $othersLauncherShip = $others->findShipByPublicId((string) $othersVictimShip['public_id']) ?? throw new RuntimeException('Others missile launcher not found.');
 require __DIR__ . '/Support/MissilePreparationRetryTests.php';
 $othersToProbeMissile = $othersService->launchOthersMissile($othersLauncherShip, ['missileItemId' => $othersMissileItemId, 'targetId' => (string) $sameSectorProbe->id]);
+$readFleetMissileEngagement = static function () use ($kernel, $othersAlertFleet, $othersAlertHeaders, $othersToProbeMissile): array {
+    $response = $kernel->handle('GET', '/api/others/fleets/' . rawurlencode((string) $othersAlertFleet['public_id']), $othersAlertHeaders);
+    return array_values(array_filter($response->body['fleet']['missileEngagements'] ?? [],
+        static fn(array $entry): bool => $entry['actionId'] === $othersToProbeMissile['action']['public_id']));
+};
+$expectedFleetMissileEngagement = [[
+    'actionId' => (string) $othersToProbeMissile['action']['public_id'],
+    'shipId' => (string) $othersLauncherShip['public_id'],
+    'targetId' => (string) $sameSectorProbe->id,
+]];
+$test->assertEquals($expectedFleetMissileEngagement, $readFleetMissileEngagement(), 'fleet missile engagements include an accepted launch before the scheduler fires it');
 $processOthersActionNow($othersToProbeMissile['action']);
+$test->assertEquals($expectedFleetMissileEngagement, $readFleetMissileEngagement(), 'fleet missile engagements keep the same action once its projectile is in flight');
 $othersLauncherImpactHistory = $resolveMissileHitNow((string) $othersToProbeMissile['missile']['public_id']);
+$test->assertEquals([], $readFleetMissileEngagement(), 'fleet missile engagements remove resolved shots');
 $othersLauncherImpactDetails = json_decode((string) $othersLauncherImpactHistory['details_json'], true, 512, JSON_THROW_ON_ERROR);
 $othersLauncherAlertsResponse = $kernel->handle('GET', '/api/others/alerts?status=unread', $othersAlertHeaders);
 $othersLauncherResultAlert = array_values(array_filter(
@@ -4852,9 +4866,11 @@ $test->assertEquals(404, $missingDefaultProbe->status, 'PATCH /api/probe/{probeI
 
 $apiVersion = $kernel->handle('GET', '/api/version');
 $test->assertEquals(200, $apiVersion->status, 'GET /api/version is public');
-$test->assertEquals(156, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
+$test->assertEquals(159, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
 $test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiDocument['info']['version'] ?? null, 'main OpenAPI version matches the public API version');
 $test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiOthersDocument['info']['version'] ?? null, 'Others OpenAPI version matches the public API version');
+$test->assertEquals((string) ($apiVersion->body['apiVersion'] ?? ''), $openApiOthersControlDocument['info']['version'] ?? null, 'Others control OpenAPI version matches the public API version');
+$test->assert(isset($openApiOthersControlDocument['paths']['/v1/directives']['post']), 'Others control documents directive admission on its dedicated host');
 $test->assertEquals(['active', 'inactive'], $openApiDocument['components']['schemas']['MannyProbeInspectionReport']['properties']['activityStatus']['enum'] ?? null, 'inspection report contract exposes only binary owner activity');
 $test->assertEquals(false, $openApiDocument['components']['schemas']['MannyProbeInspectionReport']['additionalProperties'] ?? null, 'inspection report schema rejects extra private fields');
 $test->assertEquals(['target_unavailable', 'technical_failure'], $openApiDocument['components']['schemas']['MannyProbeInspectionTask']['properties']['failureReason']['enum'] ?? null, 'OpenAPI includes abandoned technical inspection failure');
@@ -12696,6 +12712,7 @@ require __DIR__ . '/Support/DetachedContainerMannyTests.php';
 require __DIR__ . '/Support/MiningDeliveryRangeTests.php';
 require __DIR__ . '/Support/DormantContainerTests.php';
 require __DIR__ . '/Support/TransferLoadPlannerTests.php';
+require __DIR__ . '/Support/ReliquaryApiTests.php';
 require_once __DIR__ . '/Support/PersistenceArchitecture.php';
 $test->assertEquals([], PersistenceArchitecture::audit($root), 'migrated persistence boundaries pass the PHP token architecture guard');
 $test->assert(PersistenceArchitecture::violations('<?php use PDO as Connection; new Connection();', false) !== [], 'architecture guard rejects aliased PDO dependencies');

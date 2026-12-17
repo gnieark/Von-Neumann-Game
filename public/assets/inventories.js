@@ -107,6 +107,7 @@
 
     function inventoryItemTypeLabel(type, fallback) {
         return {
+            "ancestral_reliquary": tr("ancestralReliquary", "Ancestral Reliquary"),
             "atomic_3d_printer": tr("atomicPrinter", "Atomic printer"),
             "waypoint_bookmark": tr("waypointBookmark", "Waypoint bookmark"),
             "steel_bar": tr("steelBar", "Steel bar"),
@@ -280,6 +281,7 @@
         }
 
         return [
+            "ancestral_reliquary",
             "waypoint_bookmark",
             "steel_bar",
             "steel_plate",
@@ -696,7 +698,7 @@
     function groupInventoryItems(items) {
         const groups = new Map();
         items.forEach((item) => {
-            const key = [item.type || "item", item.name || "", item.type === "biological_archive" ? item.metadata.originPlanetId : ""].join("::");
+            const key = [item.type || "item", item.name || "", item.type === "biological_archive" ? item.metadata.originPlanetId : item.type === "ancestral_reliquary" ? item.id : ""].join("::");
             if (!groups.has(key)) {
                 groups.set(key, {
                     "type": item.type || "item",

@@ -10,6 +10,7 @@ use VonNeumannGame\Domain\MissionStep;
 use VonNeumannGame\Domain\Manny;
 use VonNeumannGame\Domain\NeumannProbe;
 use VonNeumannGame\Domain\ProbeItem;
+use VonNeumannGame\Domain\Player;
 use VonNeumannGame\Domain\ProbeMessage;
 use VonNeumannGame\Domain\ResourceComposition;
 use VonNeumannGame\Repository\MissionRepository;
@@ -67,6 +68,7 @@ final class MissionService
         private readonly ?NeumannProbeRepository $probes = null,
         private readonly ?PlayerRepository $players = null,
         private readonly ?ProbeDamageWarningRepository $alerts = null,
+        private readonly ?ReliquaryService $reliquary = null,
     ) {}
 
     /**
@@ -106,12 +108,21 @@ final class MissionService
         Planet $planet,
         ?int $movementId = null,
     ): ?Mission {
+        if (str_starts_with($planet->getId(), ReliquaryService::PLANET_PREFIX)) {
+            $this->reliquary?->contact($probe, $planet, $movementId);
+            return null;
+        }
         $scenario = $this->selectIntelligentLifeScenario($probe, $sector, $planet);
         return match ($scenario) {
             self::SCENARIO_RETURN_TO_SPACE_PROGRAM => $this->startReturnToSpaceProgram($probe, $sector, $planet, $movementId),
             self::SCENARIO_ORACLE => $this->startOracle($probe, $sector, $planet, $movementId),
             default => null,
         };
+    }
+
+    public function replyToReliquaryOffer(Player $player, ProbeMessage $source, string $value, callable $claim): ?array
+    {
+        return $this->reliquary?->reply($player, $source, $value, $claim);
     }
 
     public function handlePlanetReply(NeumannProbe $probe, string $planetId, string $body): ?Mission

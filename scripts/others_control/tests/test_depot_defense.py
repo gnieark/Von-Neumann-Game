@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from scripts.others_control.defense_etoile.controller import DefenseEtoileAttente
-from scripts.others_control.defense_etoile.errors import ApiRequestError
+from others_control.strategies.defense_etoile.controller import DefenseEtoileAttente
+from others_control.game_api.errors import ApiRequestError
 from scripts.others_control.tests.support import auxiliary, detailed_scan, missile_item, observed_manny, ship
 from scripts.others_control.tests.test_central_defense import incoming_missile
 from scripts.others_control.tests.test_relocation import RelocationApi

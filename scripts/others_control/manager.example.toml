@@ -1,0 +1,12 @@
+base_url = "http://127.0.0.1:8000"
+database = "/var/lib/others-control/registry.sqlite3"
+key_file = "/etc/others-control/secrets.key"
+logistics_dir = "/var/lib/others-control/logistics"
+journal_dir = "/var/lib/others-control/spectator"
+max_active_fleets = 4
+max_queued = 100
+request_interval = 1.0
+timeout = 10.0
+stop_grace = 15.0
+idle_refresh = 300.0
+activity_refresh = 20.0

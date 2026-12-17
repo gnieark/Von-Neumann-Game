@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from scripts.others_control.defense_etoile.controller import DefenseEtoileAttente
-from scripts.others_control.defense_etoile.logistics import MothershipLogistics
-from scripts.others_control.defense_etoile.models import CycleResult
+from others_control.strategies.defense_etoile.controller import DefenseEtoileAttente
+from others_control.strategies.defense_etoile.logistics import MothershipLogistics
+from others_control.strategies.defense_etoile.models import CycleResult
 from scripts.others_control.tests.support import (
     FakeApi,
     auxiliary,

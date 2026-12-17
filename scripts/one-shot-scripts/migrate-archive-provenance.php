@@ -7,19 +7,21 @@ use VonNeumannGame\Database\Migration\ArchiveProvenanceMigration;
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 $options = ['database-config' => 'config/database.json', 'universe-path' => 'data/universe'];
-$apply = $maintenance = false;
+$apply = $maintenance = $assignNearest = false;
 foreach (array_slice($argv, 1) as $argument) {
     if ($argument === '--apply') { $apply = true; }
     elseif ($argument === '--dry-run') { $apply = false; }
     elseif ($argument === '--maintenance-confirmed') { $maintenance = true; }
+    elseif ($argument === '--assign-nearest') { $assignNearest = true; }
     elseif ($argument === '--help') {
-        echo "Usage: php scripts/one-shot-scripts/migrate-archive-provenance.php [--database-config=PATH] [--universe-path=PATH] [--assignments=JSON | --restore=BACKUP_JSON] [--report=NEW_JSON] [--dry-run | --apply --maintenance-confirmed --backup=NEW_JSON]\n";
+        echo "Usage: php scripts/one-shot-scripts/migrate-archive-provenance.php [--database-config=PATH] [--universe-path=PATH] [--assignments=JSON] [--assign-nearest] [--restore=BACKUP_JSON] [--report=NEW_JSON] [--dry-run | --apply --maintenance-confirmed --backup=NEW_JSON]\n";
         exit(0);
     } elseif (preg_match('/^--(database-config|universe-path|assignments|report|backup|restore)=(.+)$/', $argument, $match)) { $options[$match[1]] = $match[2]; }
     else { fwrite(STDERR, "Unknown option: $argument\n"); exit(2); }
 }
 
 try {
+    if (isset($options['restore']) && ($assignNearest || isset($options['assignments']))) { throw new RuntimeException('Restoration cannot be combined with origin assignments.'); }
     if ($apply && (!$maintenance || !isset($options['backup']))) { throw new RuntimeException('Application requires stopped API/workers, --maintenance-confirmed and --backup=NEW_JSON.'); }
     $root = dirname(__DIR__, 2);
     $factory = new AppFactory($root);
@@ -27,7 +29,7 @@ try {
     $universe = str_starts_with($options['universe-path'], '/') ? $options['universe-path'] : $root . '/' . $options['universe-path'];
     $assignments = isset($options['assignments']) ? json_decode(file_get_contents($options['assignments']), true, 512, JSON_THROW_ON_ERROR) : [];
     $threshold = \VonNeumannGame\Config\Config::float($factory->gameplayConfig(), 'intelligentLife.scenarios.oracle.minimumDestinationHabitabilityScore', 0.5);
-    $migration = new ArchiveProvenanceMigration($pdo, $universe, $assignments, $threshold);
+    $migration = new ArchiveProvenanceMigration($pdo, $universe, $assignments, $threshold, $assignNearest);
     $restoring = isset($options['restore']);
     $plan = $restoring
         ? $migration->rollbackPlan(json_decode(file_get_contents($options['restore']), true, 512, JSON_THROW_ON_ERROR))
@@ -42,7 +44,7 @@ try {
         } finally { fclose($handle); }
     };
     if (isset($options['report'])) { $save($options['report'], $plan); }
-    printf("Archives: %d; historical inferences: %d; SQL changes: %d; sector files: %d; unresolved: %d\n", count($plan['assignments'] ?? []), count($plan['inferences'] ?? []), count($plan['sql']), count($plan['files']), count($plan['issues']));
+    printf("Archives: %d; historical inferences: %d; approximate assignments: %d; SQL changes: %d; sector files: %d; unresolved: %d\n", count($plan['assignments'] ?? []), count($plan['inferences'] ?? []), count($plan['approximations'] ?? []), count($plan['sql']), count($plan['files']), count($plan['issues']));
     if ($plan['issues'] !== []) {
         echo json_encode($plan['issues'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), "\n";
         exit(1);

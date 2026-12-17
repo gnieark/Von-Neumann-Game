@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 import copy
 import json
 import tempfile
@@ -7,10 +9,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.others_control.defense_etoile.controller import DefenseEtoileAttente
-from scripts.others_control.defense_etoile.depot_logistics import DepotLogistics, route
-from scripts.others_control.defense_etoile.errors import ApiRequestError, ConfigurationError
-from scripts.others_control.defense_etoile.models import CycleResult
+from others_control.strategies.defense_etoile.controller import DefenseEtoileAttente
+from others_control.strategies.defense_etoile.depot_logistics import DepotLogistics, route
+from others_control.game_api.errors import ApiRequestError, ConfigurationError
+from others_control.strategies.defense_etoile.models import CycleResult
 from scripts.others_control.tests.support import FakeApi, auxiliary, detailed_scan, ship, sector
 
 

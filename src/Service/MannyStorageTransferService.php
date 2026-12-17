@@ -7,6 +7,7 @@ namespace VonNeumannGame\Service;
 use VonNeumannGame\Database\StorageTransaction;
 use VonNeumannGame\Domain\Manny;
 use VonNeumannGame\Domain\NeumannProbe;
+use VonNeumannGame\Domain\ProbeItem;
 use VonNeumannGame\Domain\ProbeStatus;
 use VonNeumannGame\Domain\ResourceComposition;
 use VonNeumannGame\Repository\GerminationDepotRepository;
@@ -315,7 +316,7 @@ final class MannyStorageTransferService
                 $delivered=['resources'=>$deliveredResources,'itemIds'=>array_column($items,'id')];
             }elseif($reason==='manny_destroyed'){
                 $cargo=$this->planner->cargoAt($plan,$elapsed,$row['direction']);
-                foreach($cargo['resources'] as $type=>$units){$lost['resources'][$type]=$units/10000;}$lost['itemIds']=$cargo['itemIds'];
+                $lost = $this->lostCargo($cargo, $items);
                 $source->debit((int)$row['id'],0,$lost['resources'],$lost['itemIds'],$causalTime);
             }
             $source->release((int)$row['id'],0,$causalTime);$destination?->release((int)$row['id'],0,$causalTime);
@@ -404,7 +405,7 @@ final class MannyStorageTransferService
             $delivered = ['resources' => $resources, 'itemIds' => array_column($items, 'id')];
         } elseif ($reason === 'manny_destroyed' && $eligible) {
             $cargo = $this->planner->cargoAt($plan, $elapsed, $row['direction']);
-            $lost = ['resources' => array_map(static fn(int $units): float => $units / 10000, $cargo['resources']), 'itemIds' => $cargo['itemIds']];
+            $lost = $this->lostCargo($cargo, $items);
             $source->debit((int) $row['id'], 0, $lost['resources'], $lost['itemIds'], $now);
         }
         if ($row['reservations_released_at'] === null) { $this->looting()->release($row, $now); }
@@ -470,6 +471,16 @@ final class MannyStorageTransferService
         }
         $manny->taskPayload = $payload;
         $this->mannies->save($manny);
+    }
+
+    /** Until delivery a Reliquary is reserved at source. Release that reservation if the carrier is destroyed. */
+    private function lostCargo(array $cargo, array $items): array
+    {
+        $types = array_column($items, 'type', 'id');
+        return [
+            'resources' => array_map(static fn(int $units): float => $units / 10000, $cargo['resources']),
+            'itemIds' => array_values(array_filter($cargo['itemIds'], static fn(string $id) => $types[$id] !== ProbeItem::TYPE_RELIQUARY)),
+        ];
     }
 
     public function interruptProbe(int $probeId,string $now,string $reason='carrier_departure'):void { $this->interrupt('probe',$probeId,$now,$reason); }

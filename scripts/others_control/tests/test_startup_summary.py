@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 import unittest
 
-from scripts.others_control.defense_etoile.controller import DefenseEtoileAttente
+from others_control.strategies.defense_etoile.controller import DefenseEtoileAttente
 from scripts.others_control.tests.support import FakeApi, missile_item, movement, ship
 
 

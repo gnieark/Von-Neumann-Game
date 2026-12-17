@@ -124,6 +124,12 @@ final class SqlInventoryTransferRepository implements InventoryTransferPort
 
     public function credit(array $resources, array $items, string $now): void
     {
+        foreach ($items as $item) {
+            if ($item['type'] === \VonNeumannGame\Domain\ProbeItem::TYPE_RELIQUARY) {
+                (new \VonNeumannGame\Repository\ReliquaryRepository($this->pdo))->recordLocation(
+                    $item['id'], $this->kind === 'container' ? 'onboard' : $this->kind, $this->probeId);
+            }
+        }
         foreach ($resources as $type => $amount) {
             $extraColumn = in_array($this->kind, ['ship','container'], true) ? ',updated_at' : '';
             $extraValue = in_array($this->kind, ['ship','container'], true) ? ',?' : '';

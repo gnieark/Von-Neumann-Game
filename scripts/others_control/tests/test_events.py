@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 import unittest
 
-from scripts.others_control.defense_etoile.events import detect_engagement_events
-from scripts.others_control.defense_etoile.models import EventKind, ScoutObservation
+from others_control.strategies.defense_etoile.events import detect_engagement_events
+from others_control.strategies.defense_etoile.models import EventKind, ScoutObservation
 
 
 def observation(

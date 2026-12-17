@@ -376,6 +376,9 @@
             state.sentMessages = [];
             state.sentMessagePagination = null;
             setText("message-status", tr("messageSent", "Message transmitted."));
+            if (response.sourceMessage.sender?.type === "planet" && answer === "accept") {
+                await Promise.all([loadDeliveries(), loadMessages({"folder": "received", "silent": true})]);
+            }
             if (state.currentMessageFolder === "sent") {
                 await loadMessages({"folder": "sent", "silent": true});
             }
@@ -474,6 +477,46 @@
         refreshTimer = window.setTimeout(refreshMessagingPage, DEFAULT_REFRESH_MS);
     }
 
+    let deliveryRefresh = 0;
+    async function loadDeliveries() {
+        const panel = document.getElementById("active-deliveries");
+        if (!panel) {
+            return;
+        }
+        const request = ++deliveryRefresh;
+        const data = await window.VNG.apiJson("/api/probe/missions", {"method": "GET"}).catch(() => null);
+        if (!data || request !== deliveryRefresh) {
+            return;
+        }
+        const escape = window.VNG.escapeHtml;
+        panel.innerHTML = data.missions.filter(mission => mission.type === "first_contact.ancestral_reliquary")
+            .map(mission => {
+                const sector = window.VNG.coordinate(mission.metadata.destinationSector.relative);
+                return '<article class="probe-message"><div class="probe-message-header">'
+                    + '<div><strong>' + escape(mission.title) + '</strong>'
+                    + '<div class="probe-message-meta">' + escape(tr("destinationSector", "Arrival sector")) + ' ' + escape(sector) + '</div></div>'
+                    + '<button type="button" data-abandon-delivery="' + escape(mission.id) + '">'
+                    + escape(tr("abandonDelivery", "Abandon delivery")) + '</button></div></article>';
+            }).join("");
+    }
+
+    async function abandonDelivery(button) {
+        if (button.disabled || !window.confirm(tr("confirmAbandonDelivery", "Leave this delivery?"))) {
+            return;
+        }
+        button.disabled = true;
+        try {
+            await window.VNG.apiJson("/api/probe/missions/" + encodeURIComponent(button.dataset.abandonDelivery) + "/abandon", {
+                "method": "POST", "body": "{}",
+            });
+            button.closest("article").remove();
+        } catch (error) {
+            button.disabled = false;
+            setText("message-status", error.message || tr("requestDenied", "Request denied"));
+        }
+        await loadDeliveries();
+    }
+
     async function refreshMessagingPage() {
         if (loadInProgress) {
             return;
@@ -486,6 +529,7 @@
 
         await Promise.all([
             loadCurrentSector(),
+            loadDeliveries(),
             loadMessages({"folder": "received", "silent": true}),
             state.currentMessageFolder === "sent"
                 ? loadMessages({"folder": "sent", "silent": true})
@@ -496,6 +540,12 @@
     }
 
     function bindEvents() {
+        document.getElementById("active-deliveries")?.addEventListener("click", event => {
+            const button = event.target.closest("[data-abandon-delivery]");
+            if (button) {
+                abandonDelivery(button);
+            }
+        });
         document.querySelector("[data-refresh=\"messages\"]")?.addEventListener("click", refreshMessagingPage);
         document.querySelectorAll("[data-message-folder]").forEach((button) => {
             button.addEventListener("click", () => {

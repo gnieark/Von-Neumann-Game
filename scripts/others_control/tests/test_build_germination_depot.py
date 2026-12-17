@@ -1,18 +1,20 @@
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
-from scripts.others_control.build_germination_depot import (
-    DEFAULT_BASE_URL,
+from others_control.cli.build_depot import (
     build_argument_parser,
     first_available_auxiliary,
     main,
 )
-from scripts.others_control.defense_etoile.http_api import HttpOthersApi
+from others_control.game_api.http_api import HttpOthersApi
+from others_control.config import ApiConfiguration, CONFIG_PATH
 from scripts.others_control.tests.support import auxiliary
 
 
@@ -31,19 +33,22 @@ class FakeResponse:
 
 
 class BuildGerminationDepotTests(unittest.TestCase):
-    def test_cli_requires_token_and_mothership_and_accepts_base_url(self) -> None:
-        parser = build_argument_parser()
-        arguments = parser.parse_args([
-            "--token", "secret",
-            "--mothership-id", "mother",
-            "--base-url", "https://game.example/",
-        ])
+    def setUp(self) -> None:
+        self.enterContext(patch("others_control.cli.build_depot.local_repository"))
+        self.enterContext(patch("others_control.cli.build_depot.SharedRateLimiter"))
+        self.enterContext(patch("others_control.cli.build_depot.manual_fleet"))
+        self.configuration = self.enterContext(patch(
+            "others_control.cli.build_depot.load_config",
+            return_value=ApiConfiguration("https://game.example", "secret"),
+        ))
 
-        self.assertEqual("secret", arguments.token)
+    def test_cli_uses_common_config_and_requires_mothership(self) -> None:
+        parser = build_argument_parser()
+        arguments = parser.parse_args(["--mothership-id", "mother"])
         self.assertEqual("mother", arguments.mothership_id)
-        self.assertEqual("https://game.example", arguments.base_url)
-        defaults = parser.parse_args(["--token", "secret", "--mothership-id", "mother"])
-        self.assertEqual(DEFAULT_BASE_URL, defaults.base_url)
+        self.assertEqual(CONFIG_PATH, arguments.config)
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            parser.parse_args(["--token", "secret", "--mothership-id", "mother"])
 
     def test_selects_first_idle_embarked_auxiliary_by_public_id(self) -> None:
         auxiliaries = [
@@ -57,8 +62,8 @@ class BuildGerminationDepotTests(unittest.TestCase):
         self.assertIsNotNone(selected)
         self.assertEqual("aux-a", selected["id"] if selected else None)
 
-    @patch("scripts.others_control.build_germination_depot.uuid.uuid4")
-    @patch("scripts.others_control.build_germination_depot.HttpOthersApi")
+    @patch("others_control.cli.build_depot.uuid.uuid4")
+    @patch("others_control.cli.build_depot.HttpOthersApi")
     def test_main_starts_construction_with_first_available_auxiliary(
         self, api_class: Mock, uuid4: Mock,
     ) -> None:
@@ -73,13 +78,11 @@ class BuildGerminationDepotTests(unittest.TestCase):
         output = StringIO()
         with redirect_stdout(output):
             result = main([
-                "--token", "secret",
                 "--mothership-id", "mother",
-                "--base-url", "https://game.example",
             ])
 
         self.assertEqual(0, result)
-        api_class.assert_called_once_with("https://game.example", "secret", 10.0)
+        api_class.assert_called_once_with("https://game.example", "secret", 10.0, limiter=ANY)
         api.get_ship.assert_called_once_with("mother")
         api.get_auxiliaries.assert_called_once_with("mother")
         api.start_germination_depot.assert_called_once_with(
@@ -87,19 +90,19 @@ class BuildGerminationDepotTests(unittest.TestCase):
         )
         self.assertIn("Action : action-a", output.getvalue())
 
-    @patch("scripts.others_control.build_germination_depot.HttpOthersApi")
+    @patch("others_control.cli.build_depot.HttpOthersApi")
     def test_main_refuses_when_no_auxiliary_is_available(self, api_class: Mock) -> None:
         api = api_class.return_value
         api.get_ship.return_value = {"id": "mother", "type": "mothership"}
         api.get_auxiliaries.return_value = [auxiliary("aux-a", status="busy")]
 
         with redirect_stderr(StringIO()):
-            result = main(["--token", "secret", "--mothership-id", "mother"])
+            result = main(["--mothership-id", "mother"])
 
         self.assertEqual(1, result)
         api.start_germination_depot.assert_not_called()
 
-    @patch("scripts.others_control.defense_etoile.http_api.urlopen")
+    @patch("others_control.game_api.http_api.urlopen")
     def test_http_request_uses_empty_body_and_idempotency_key(self, send: Mock) -> None:
         send.return_value = FakeResponse({"action": {"id": "action-a"}})
         api = HttpOthersApi(

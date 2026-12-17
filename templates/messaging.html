@@ -12,6 +12,7 @@
         <button id="message-submit" class="primary" type="submit">{{t.sendMessage}}</button>
     </form>
     <p id="message-status" class="action-status" aria-live="polite"></p>
+    <div id="active-deliveries" class="messages-list" aria-live="polite"></div>
     <div class="message-folder-tabs" role="tablist" aria-label="{{t.messageFolders}}">
         <button id="messages-received-tab" class="message-folder-tab active" data-message-folder="received" role="tab" aria-selected="true" aria-controls="messages-list" type="button">{{t.receivedMessages}}</button>
         <button id="messages-sent-tab" class="message-folder-tab" data-message-folder="sent" role="tab" aria-selected="false" aria-controls="messages-list" tabindex="-1" type="button">{{t.sentMessages}}</button>

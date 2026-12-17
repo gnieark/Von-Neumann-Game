@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from scripts.others_control.tests import bootstrap  # noqa: F401
+
 from typing import Any
 
-from scripts.others_control.defense_etoile.errors import ApiRequestError
-from scripts.others_control.defense_etoile.models import Coordinates
+from others_control.game_api.errors import ApiRequestError
+from others_control.strategies.defense_etoile.models import Coordinates
 
 
 def sector(coordinates: Coordinates) -> dict[str, Any]:
@@ -151,7 +153,7 @@ class FakeApi:
 
     def get_fleet(self, fleet_id: str) -> dict[str, Any]:
         self.fleet_calls += 1
-        return {"id": fleet_id, "ships": self.ships, "activeActions": self.active_actions}
+        return {"id": fleet_id, "ships": self.ships, "activeActions": self.active_actions, "missileEngagements": []}
 
     def get_action(self, action_id: str) -> dict[str, Any]:
         action = self.actions.get(action_id)

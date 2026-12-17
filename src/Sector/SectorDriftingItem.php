@@ -8,6 +8,21 @@ use VonNeumannGame\Domain\ProbeInventory;
 
 final class SectorDriftingItem extends UniverseObject
 {
+    public static function reliquary(string $uid, float $space): self
+    {
+        return new self('drifting-reliquary-' . $uid, \VonNeumannGame\Domain\ProbeItem::RELIQUARY_NAME,
+            \VonNeumannGame\Domain\ProbeItem::TYPE_RELIQUARY, 1, $space,
+            description: 'A strange, hermetically sealed casket covered in undecipherable inscriptions. Its craftsmanship suggests a technology long since lost.');
+    }
+
+    public static function reliquaryUid(string $objectId): string
+    {
+        if (!preg_match('/^drifting-reliquary-(itm_[a-f0-9]{24})$/D', $objectId, $match)) {
+            throw new \LogicException('Invalid Reliquary identity.');
+        }
+        return $match[1];
+    }
+
     public static function objectIdForItemType(string $itemType, ?string $originPlanetId = null): string
     {
         return 'drifting-item-' . preg_replace('/[^a-z0-9_]+/', '-', strtolower($itemType))
