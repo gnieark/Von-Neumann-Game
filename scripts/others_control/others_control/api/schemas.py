@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
-API_VERSION = '159'
+API_VERSION = '160'
 
 
 class StrictModel(BaseModel):
@@ -28,7 +28,7 @@ class Sector(StrictModel):
 class DirectiveInput(StrictModel):
     apiKey: Annotated[SecretStr, Field(min_length=1, max_length=4096)]
     fleetId: Annotated[str, Field(pattern=r'^fleet_[A-Za-z0-9_-]{1,100}$')]
-    type: Literal['defense_etoile', 'attaque_brutale']
+    type: Literal['defense_etoile', 'attaque_brutale', 'attaque_brutale_avec_desengagement']
     targetSector: Sector
 
     def payload(self):
@@ -47,7 +47,7 @@ class ErrorResponse(StrictModel):
 class Directive(StrictModel):
     directiveId: str
     fleetId: str
-    type: Literal['defense_etoile', 'attaque_brutale']
+    type: Literal['defense_etoile', 'attaque_brutale', 'attaque_brutale_avec_desengagement']
     status: Literal['queued','starting','running','retry_wait','blocked','stopping','stopped','failed','succeeded']
     phase: str
     targetSector: Sector
@@ -72,6 +72,7 @@ class Live(StrictModel):
 
 
 class Ready(StrictModel):
+    apiVersion: int = int(API_VERSION)
     ready: bool
     registry: Literal['available','unavailable']
     supervisor: Literal['recent','unavailable']

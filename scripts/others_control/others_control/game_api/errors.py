@@ -13,6 +13,10 @@ class ApiContractError(RuntimeError):
     """Réponse incompatible avec le contrat API canonique."""
 
 
+class FleetGone(Exception):
+    """The authenticated fleet read confirmed disappearance."""
+
+
 class ApiRequestError(RuntimeError):
     """Erreur HTTP structurée renvoyée par l'API."""
 
@@ -31,3 +35,7 @@ class ApiRequestError(RuntimeError):
         self.message = message
         self.details = details or {}
         self.retry_after_seconds = retry_after_seconds
+
+    @property
+    def access_denied(self) -> bool:
+        return self.status in {401, 403} or (self.status == 404 and self.code == 'others_fleet_not_found')

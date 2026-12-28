@@ -28,6 +28,23 @@ class FakeResponse:
 
 class HttpApiTests(unittest.TestCase):
     @patch("others_control.game_api.http_api.urlopen")
+    def test_only_owned_fleet_disappearance_ends_management(self, send):
+        from others_control.game_api.errors import FleetGone
+        api = HttpOthersApi("http://localhost","token",10)
+        for body, expected in [(b"<html>404",ApiRequestError), (b'{"error":{"code":"others_fleet_not_found"}}',ApiRequestError),
+                               (b'{"error":{"code":"others_fleet_gone"}}',FleetGone)]:
+            send.side_effect = HTTPError("http://localhost",404,"missing",{},BytesIO(body))
+            with self.assertRaises(expected):
+                api.get_fleet("fleet_a")
+        send.side_effect = None
+        send.return_value = FakeResponse({"status":"withdrawing","fleetId":"fleet_a"})
+        api.withdraw_fleet("fleet_a","withdraw-123")
+        req = send.call_args.args[0]
+        self.assertEqual("DELETE",req.method)
+        self.assertIsNone(req.data)
+        self.assertEqual("withdraw-123",req.get_header("Idempotency-key"))
+
+    @patch("others_control.game_api.http_api.urlopen")
     def test_recall_and_harvest_delete_use_canonical_routes_and_stable_keys(self, send: Mock) -> None:
         send.return_value = FakeResponse({'action': {'id': 'action'}})
         api = HttpOthersApi('http://localhost', 'token', 10)

@@ -5,7 +5,7 @@ import os
 import signal
 import time
 
-from others_control.game_api.errors import ApiRequestError, ApiContractError
+from others_control.game_api.errors import ApiRequestError, ApiContractError, FleetGone
 from others_control.game_api.http_api import HttpOthersApi
 from others_control.game_api.rate_limit import SharedRateLimiter
 from others_control.game_api.geometry import parse_coordinates
@@ -14,7 +14,7 @@ from others_control.state.tactical import Checkpoint
 from others_control.state.secrets import canonical
 from others_control.state.tactical import encode
 from others_control.strategies.defense_etoile.controller import DefenseEtoileAttente
-from others_control.strategies.attaque_brutale.controller import AttaqueBrutale
+from others_control.strategies.attaque_brutale.controller import AttaqueBrutale, MissionAttack
 from .commands import CommandJournal
 from .errors import ManagerError, StopRequested, StrategyFinished
 from .locks import ProcessLock
@@ -70,7 +70,7 @@ class ManagedController:
             # Known rejections/read failures may checkpoint the current in-memory decisions.
             # An ambiguous write remains pending, so save() refuses and blocks the fleet.
             self.checkpoint.save()
-            if isinstance(error, ApiRequestError) and error.status in {401, 403, 404}:
+            if isinstance(error, ApiRequestError) and error.access_denied:
                 raise ManagerError('game_access_denied') from None
             raise
         self.checkpoint.save()
@@ -106,8 +106,6 @@ def run_directive(settings, identifier, run_id, event, parent_pid, once=False):
             token = repo.token(identifier)
             limiter = SharedRateLimiter(repo, token, wait=control.wait)
             command_journal = CommandJournal(repo, identifier, run_id)
-            if command_journal.pending():
-                raise ManagerError('uncertain_command')
             server_hash = hashlib.sha256(settings.base_url.encode()).hexdigest()
             journal = SpectatorJournal(log, server=settings.base_url, fleet_id=row['fleet_id'],
                                        directory=settings.journal_dir)
@@ -117,14 +115,23 @@ def run_directive(settings, identifier, run_id, event, parent_pid, once=False):
             fleet = api.get_fleet(row['fleet_id'])
             if fleet.get('id') != row['fleet_id'] or not isinstance(fleet.get('ships'), list):
                 raise ManagerError('invalid_fleet_response')
+            if command_journal.pending():
+                raise ManagerError('uncertain_command')
             mother = next((ship for ship in fleet['ships'] if ship.get('type') == 'mothership'), None)
             target = repo.get(identifier)['targetSector']['relative']
-            if mother is None and row['strategy'] == 'attaque_brutale':
+            if row['strategy'] == 'attaque_brutale_avec_desengagement':
+                if fleet.get('temporary') is not True:
+                    raise ManagerError('temporary_fleet_required')
+                if fleet.get('status') == 'withdrawing':
+                    repo.worker_update(identifier, run_id, outcome='succeeded', phase='withdrawing')
+                    return
+            if mother is None and row['strategy'] != 'defense_etoile':
                 repo.worker_update(identifier, run_id, outcome='failed', phase='mothership_destroyed')
                 return
             if mother is None:
                 raise ManagerError('mothership_unavailable')
-            factory = {'defense_etoile': DefenseEtoileAttente, 'attaque_brutale': AttaqueBrutale}[row['strategy']]
+            factory = {'defense_etoile': DefenseEtoileAttente, 'attaque_brutale': AttaqueBrutale,
+                       'attaque_brutale_avec_desengagement': MissionAttack}[row['strategy']]
             controller = factory(api, fleet_id=row['fleet_id'],
                                              logistics_state_dir=settings.logistics_dir / server_hash, logger=journal,
                                              repair_metals_per_point=settings.repair_metals_per_point,
@@ -142,8 +149,11 @@ def run_directive(settings, identifier, run_id, event, parent_pid, once=False):
             journal = None  # run_worker owns the close
             repo.worker_update(identifier, run_id, outcome='stopped' if result == 0 else 'blocked',
                                phase='cycle_complete' if result == 0 else 'game_or_contract_error')
+        except FleetGone:
+            repo.worker_update(identifier, run_id, outcome='failed', phase='fleet_gone')
         except StrategyFinished as error:
-            repo.worker_update(identifier, run_id, outcome='failed', phase=error.reason)
+            outcome = 'succeeded' if error.reason == 'withdrawing' else 'failed'
+            repo.worker_update(identifier, run_id, outcome=outcome, phase=error.reason)
         except StopRequested:
             stopped = repo.get(identifier, private=True)['stop_requested']
             repo.worker_update(identifier, run_id, outcome='stopped' if stopped else 'retry', phase='worker_shutdown')
@@ -151,8 +161,8 @@ def run_directive(settings, identifier, run_id, event, parent_pid, once=False):
             repo.worker_update(identifier, run_id, status='blocked', outcome='blocked', phase=error.code)
         except ApiRequestError as error:
             repo.worker_update(identifier, run_id,
-                               outcome='blocked' if error.status in {401,403,404} else 'retry',
-                               phase='game_access_denied' if error.status in {401,403,404} else 'game_temporarily_unavailable')
+                               outcome='blocked' if error.access_denied else 'retry',
+                               phase='game_access_denied' if error.access_denied else 'game_temporarily_unavailable')
         except (ApiContractError, ValueError):
             repo.worker_update(identifier, run_id, outcome='blocked', phase='invalid_game_or_state_contract')
         except ConnectionError:

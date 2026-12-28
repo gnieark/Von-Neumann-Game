@@ -333,6 +333,22 @@ class SupervisorTests(ManagerCase):
 
 
 class ManagedRuntimeTests(ManagerCase):
+    def test_worker_retries_transport_errors_and_releases_only_confirmed_missing_fleet(self):
+        from others_control.game_api.errors import ApiRequestError
+        for index, (failure, expected) in enumerate((
+            (ConnectionError('timeout'), 'retry_wait'),
+            (ApiRequestError(404,'http_error','missing'), 'retry_wait'),
+            (ApiRequestError(404,'others_fleet_not_found','denied'), 'blocked'),
+            (ApiRequestError(404,'others_fleet_gone','gone'), 'failed'),
+        )):
+            fleet = f'fleet_test_{index}'
+            row,_ = self.repo.submit(payload(fleet), f'case_{index}')
+            fake = FakeApi([])
+            with patch.object(fake, 'get_fleet', side_effect=failure):
+                self.run_managed(row['id'],fake)
+            self.assertEqual(expected,self.repo.get(row['id'])['status'])
+            self.assertEqual(expected == 'failed',self.repo.current(fleet) is None)
+
     def test_attack_factory_runs_and_saves_canonical_attack_state(self):
         from scripts.others_control.tests.support import ship, detailed_scan
         data = payload('fleet_test')

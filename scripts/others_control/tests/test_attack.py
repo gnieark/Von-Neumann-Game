@@ -13,7 +13,7 @@ from others_control.game_api.geometry import coordinate_distance
 from others_control.manager.errors import ManagerError, StrategyFinished
 from others_control.state.tactical import snapshot, restore, Checkpoint
 from others_control.state.migration import migrate
-from others_control.strategies.attaque_brutale.controller import AttaqueBrutale
+from others_control.strategies.attaque_brutale.controller import AttaqueBrutale, MissionAttack
 from others_control.strategies.attaque_brutale.targets import offensive_targets, Target
 from others_control.strategies.defense_etoile.controller import DefenseEtoileAttente
 from others_control.strategies.defense_etoile.models import CycleResult
@@ -69,6 +69,49 @@ class AttackTests(TestCase):
         controller = AttaqueBrutale(api,fleet_id='fleet_test',logger=lambda _:None,rng=random.Random(23))
         controller.install_at('directive_attack',target)
         return api,controller
+
+    def mission(self, **kwargs):
+        api, _ = self.make(**kwargs)
+        api.withdrawals = []
+        api.withdraw_fleet = lambda fleet, key: api.withdrawals.append((fleet, key))
+        controller = MissionAttack(api, fleet_id='fleet_test', logger=lambda _: None)
+        controller.install_at('mission', (0,0,0))
+        return api, controller
+
+    def test_mission_waits_one_observed_hour_including_mannies_and_restores_state(self):
+        api,c = self.mission(stocks=(3,1,1))
+        with patch('others_control.strategies.attaque_brutale.controller.time.time') as clock:
+            clock.return_value = 100.0
+            c.run_cycle()
+            clock.return_value = 200.0
+            api.autonomous_units['mother'] = [{'kind':'manny'}]
+            c.run_cycle()
+            self.assertIsNone(c.attack.empty_since)
+            api.autonomous_units.clear()
+            for now in range(300,3900,300):
+                clock.return_value = float(now)
+                c.run_cycle()
+            state = snapshot(c)
+            restore(c,state)
+            self.assertEqual(300.0,c.attack.empty_since)
+            clock.return_value = 3900.0
+            with self.assertRaisesRegex(StrategyFinished,'withdrawing'):
+                c.run_cycle()
+        self.assertEqual([('fleet_test','mission:withdraw')],api.withdrawals)
+        self.assertFalse(api.retreats)
+
+    def test_mission_withdraws_on_all_three_tactical_conditions(self):
+        for cause in ('damage','escorts','shortage'):
+            with self.subTest(cause=cause):
+                api,c = self.mission(probes=[{'id':'p1'}],stocks=(3,0,0))
+                if cause == 'damage':
+                    api.ships[0]['integrity'] = 15
+                if cause == 'escorts':
+                    api.ships = api.ships[:1]
+                with self.assertRaisesRegex(StrategyFinished,'withdrawing'):
+                    c.run_cycle()
+                self.assertEqual([('fleet_test','mission:withdraw')],api.withdrawals)
+                self.assertFalse(api.retreats)
 
     def test_shared_quota_priority_fair_distribution_and_no_mother_offense(self):
         api,c = self.make(probes=[{'id':'p1'},{'id':'p2'}], stocks=(12,4,4),

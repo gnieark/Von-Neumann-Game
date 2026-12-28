@@ -6,6 +6,9 @@ namespace VonNeumannGame\I18n;
 
 final class ReliquaryText
 {
+    public const CARRIER = 'You have recovered our Ancestral Reliquary. Would you bring it to our sister planet so we can restore contact? We must warn you that this artifact seems to attract the Others.';
+    private const CARRIER_FR = 'Vous venez de recueillir le Reliquaire de nos ancêtres. Pourriez-vous le porter à notre planète sœur pour nous aider à renouer le contact ? Nous devons vous avertir que cet artéfact semble attirer les Others.';
+
     public const OFFER = <<<'TEXT'
 To you who travel among the stars,
 
@@ -122,6 +125,7 @@ TEXT;
     /** Localize only the planet's own messages. Decisions always use the source form ID and stable value. */
     public static function french(string $body): string
     {
+        if ($body === self::CARRIER) { return self::CARRIER_FR; }
         if ($body === self::OFFER) { return self::OFFER_FR; }
         foreach ([self::ALERT => self::ALERT_FR, self::ACCEPTED => self::ACCEPTED_FR, self::VISITOR => self::VISITOR_FR] as $template => $translation) {
             [$before, $after] = explode('%s', $template);

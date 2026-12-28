@@ -59,7 +59,7 @@ use VonNeumannGame\Sector\SectorGrid;
 final class ApiKernel
 {
     /** Bump when the public API contract changes. */
-    public const API_VERSION = 159;
+    public const API_VERSION = 160;
     private ?ApiRouter $router = null;
     private ?ForumApiController $forumController = null;
     private ?ProbeManniesApiController $probeManniesController = null;
@@ -181,7 +181,8 @@ final class ApiKernel
             ApiRoute::regex('#^/api/others/ships/([^/]+)/auxiliaries$#', ['GET'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedOthersRoute($ctx, fn(Player $player): ApiResponse => $this->othersAuxiliariesResponse($player, $ctx->stringParam(0), $ctx->query))),
             ApiRoute::regex('#^/api/others/ships/([^/]+)/inventory$#', ['GET'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedOthersRoute($ctx, fn(Player $player): ApiResponse => $this->othersInventoryResponse($player, $ctx->stringParam(0)))),
             ApiRoute::regex('#^/api/others/ships/([^/]+)$#', ['GET'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedOthersRoute($ctx, fn(Player $player): ApiResponse => $this->othersShipResponse($player, $ctx->stringParam(0)))),
-            ApiRoute::regex('#^/api/others/fleets/([^/]+)$#', ['GET'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedOthersRoute($ctx, fn(Player $player): ApiResponse => $this->othersFleetResponse($player, $ctx->stringParam(0)))),
+            ApiRoute::regex('#^/api/others/fleets/([^/]+)$#', ['GET','DELETE'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedOthersRoute($ctx, fn(Player $player): ApiResponse => $ctx->method === 'DELETE'
+                ? $this->withdrawFleetResponse($ctx, $player) : $this->othersFleetResponse($player, $ctx->stringParam(0)))),
             ApiRoute::regex('#^/api/others/germination-depots/([^/]+)/inventory$#', ['GET'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedOthersRoute($ctx, fn(Player $player): ApiResponse => $this->othersDepotInventoryResponse($player, $ctx))),
             ApiRoute::regex('#^/api/others/actions/([^/]+)$#', ['GET'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedOthersRoute($ctx, fn(Player $player): ApiResponse => $this->othersActionResponse($player, $ctx->stringParam(0)))),
             ApiRoute::path('/api/others/crafting/recipes', ['GET'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedOthersRoute($ctx, fn(Player $player): ApiResponse => $this->othersRecipesResponse())),
@@ -446,18 +447,21 @@ final class ApiKernel
         ]);
     }
 
-    private function protectedRoute(string $method, array $allowedMethods, array $headers, callable $handler): ApiResponse
+    private function protectedRoute(string $method, array $allowedMethods, array $headers, callable $handler, bool $othersRoute = false): ApiResponse
     {
         if (!in_array($method, $allowedMethods, true)) {
             return ApiResponse::error(405, 'method_not_allowed', 'Method not allowed');
         }
 
         $authorization = $this->authorizationHeader($headers);
-        $player = $this->auth->getPlayerFromBearerToken($authorization);
+        $player = $this->auth->getPlayerFromBearerToken($authorization, allowSystem: true);
         if ($player === null) {
             return ApiResponse::error(401, 'unauthorized', 'Missing or invalid bearer token');
         }
 
+        if (!$othersRoute && $this->players->isSystem($player->id)) {
+            return ApiResponse::error(403, 'system_account_restricted', 'Only Others operations are available.');
+        }
         $token = $this->bearerToken($authorization);
         if ($this->rateLimiter === null || $token === null) {
             return $this->handleAuthenticatedRequest($method, $player, $handler);
@@ -510,7 +514,7 @@ final class ApiKernel
             }
 
             return $handler($player);
-        });
+        }, othersRoute: true);
     }
 
     private function othersOverviewResponse(Player $player): ApiResponse
@@ -573,17 +577,34 @@ final class ApiKernel
         return new ApiResponse(200, ['fleets' => array_map(fn(array $row): array => $this->presentOthersFleetSummary($row), $rows)]);
     }
 
+    private function withdrawFleetResponse(ApiRouteContext $ctx, Player $player): ApiResponse
+    {
+        if (($ctx->body ?? '') !== '' || $ctx->query || $this->headerValue($ctx->headers, 'Idempotency-Key') === null) {
+            return ApiResponse::error(400, 'bad_request', 'An Idempotency-Key and an empty request are required.');
+        }
+        return $this->othersCommand($ctx, $player, function () use ($ctx, $player): ApiResponse {
+            $fleet = $this->others->findFleetForPlayer($ctx->stringParam(0), $player->id);
+            if (!$fleet) { return ApiResponse::error(404, 'others_fleet_not_found', 'Others fleet not found.'); }
+            return new ApiResponse(202, $this->othersService->withdrawFleet($fleet, $player->homeSector));
+        });
+    }
+
     private function othersFleetResponse(Player $player, string $fleetId): ApiResponse
     {
         $fleet = $this->others?->findFleetForPlayer($fleetId, $player->id);
         if ($fleet === null) {
+            if ($this->others->lifecycle()->gone($fleetId, $player->id)) {
+                return ApiResponse::error(404, 'others_fleet_gone', 'Others fleet no longer exists.');
+            }
             return ApiResponse::error(404, 'others_fleet_not_found', 'Others fleet not found.');
         }
+        $mission = $this->others->lifecycle()->intervention($fleetId);
         $ships = $this->others?->findShipsByFleetId((int) $fleet['id']) ?? [];
         $actions = $this->others?->findActiveAuxiliaryTasksByFleetId((int) $fleet['id']) ?? [];
         return new ApiResponse(200, ['fleet' => [
             'id' => (string) $fleet['public_id'],
-            'status' => (string) $fleet['status'],
+            'temporary' => $mission !== null,
+            'status' => isset($mission['withdrawal_at']) ? 'withdrawing' : (string) $fleet['status'],
             'ships' => array_map(fn(array $ship): array => $this->presentOthersShip($player, $ship), $ships),
             'activeActions' => array_map(fn(array $action): array => $this->presentOthersAction($action), $actions),
             'missileEngagements' => $this->others?->findMissileEngagementsByFleetId((int) $fleet['id']) ?? [],
@@ -1040,7 +1061,12 @@ final class ApiKernel
             return ApiResponse::error(400, 'bad_request', 'Idempotency-Key must contain 1 to 128 visible ASCII characters.');
         }
         return $this->othersCommands->execute($player, $ctx->method, $ctx->path,
-            $key, $key === null ? '' : hash('sha256', $this->canonicalJsonBody($ctx->body)), $command);
+            $key, $key === null ? '' : hash('sha256', $this->canonicalJsonBody($ctx->body)), function () use ($ctx, $player, $command) {
+                if ($this->others->lifecycle()->blocksCommand($ctx->path, $player->id)) {
+                    return ApiResponse::error(409, 'fleet_withdrawing', 'The fleet is withdrawing.');
+                }
+                return $command();
+            });
     }
 
     private function headerValue(array $headers, string $wanted): ?string
@@ -3309,7 +3335,7 @@ final class ApiKernel
 
         if ($mission->type === 'first_contact.ancestral_reliquary' && $this->language === 'en') {
             $payload['title'] = 'The Ancestral Reliquary';
-            $payload['description'] = 'Bring the Ancestral Reliquary to the sister planet. The Others seem interested in this object.';
+            $payload['description'] = 'Bring the Ancestral Reliquary to the sister planet.';
         }
         return $payload;
     }

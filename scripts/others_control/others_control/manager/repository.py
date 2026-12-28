@@ -83,7 +83,7 @@ class Repository:
             raise ManagerError('invalid_api_key')
         if not isinstance(fleet, str) or re.fullmatch(r'fleet_[A-Za-z0-9_-]{1,100}', fleet) is None:
             raise ManagerError('invalid_fleet_id')
-        if payload['type'] not in ('defense_etoile', 'attaque_brutale'):
+        if payload['type'] not in ('defense_etoile', 'attaque_brutale', 'attaque_brutale_avec_desengagement'):
             raise ManagerError('unknown_strategy')
         target = payload['targetSector']
         if not isinstance(target, dict) or set(target) != {'frame', 'relative'} or target['frame'] != 'owner_home':
@@ -159,6 +159,15 @@ class Repository:
                     raise ManagerError('invalid_tactical_state') from None
             return result
 
+    def current(self, fleet_id):
+        with self.connect() as db:
+            row = db.execute("""SELECT id FROM directives WHERE fleet_id=?
+                AND status NOT IN ('stopped','failed','succeeded')""", (fleet_id,)).fetchone()
+        if row is None:
+            return None
+        directive = self.get(row['id'])
+        return None if directive['status'] in TERMINAL else directive
+
     def list(self, fleet_id=None, *, limit=100, offset=0):
         if type(limit) is not int or not 1 <= limit <= 500 or type(offset) is not int or offset < 0:
             raise ManagerError('invalid_pagination')
@@ -214,14 +223,16 @@ class Repository:
             pending = db.execute("SELECT 1 FROM commands WHERE fleet_id=? AND status='pending' LIMIT 1", (row['fleet_id'],)).fetchone()
             state = db.execute('SELECT dirty FROM fleet_state WHERE fleet_id=?', (row['fleet_id'],)).fetchone()
             dirty = state and state[0]
-            if pending or dirty:
+            if row['phase'] == 'fleet_gone' and row['outcome'] == 'failed':
+                status, phase = 'failed', 'fleet_gone'
+            elif pending or dirty:
                 status, phase = 'blocked', 'uncertain_command' if pending else 'incomplete_cycle'
             elif row['stop_requested'] or row['outcome'] == 'stopped':
                 status, phase = 'stopped', 'stopped'
             elif row['outcome'] == 'blocked':
                 status, phase = 'blocked', row['phase']
-            elif row['outcome'] == 'failed':
-                status, phase = 'failed', row['phase']
+            elif row['outcome'] in {'failed', 'succeeded'}:
+                status, phase = row['outcome'], row['phase']
             elif row['status'] == 'blocked' and not crashed:
                 status, phase = 'blocked', row['phase']
             else:

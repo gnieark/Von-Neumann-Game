@@ -3,15 +3,14 @@
 Paquet Python de pilotage des flottes Others. Les phases 1 à 4 fournissent le
 client du jeu, la défense étoile, le registre SQLite, les points de reprise et le
 superviseur de plusieurs flottes, une API REST et un rôle Ansible Debian 13.
-Le paquet 0.5.0 ajoute la stratégie d'assaut de secteur `attaque_brutale`.
-L'intégration de l'envoi automatique des directives par le jeu PHP reste en phase 5.
+Le paquet 0.6.0 gère les interventions temporaires du [Reliquaire](../../docs/reliquary-transport.md) et le contrôle de prise en charge par flotte. Déployez le jeu v160 avant d’activer cette stratégie. Les états des directives existantes conservent le format tactique v3.
 
 ## API HTTP et déploiement — phase 4
 
 L'application FastAPI/Uvicorn reçoit les ordres ; le superviseur reste un processus
 indépendant. Redémarrer l'API ne redémarre pas les flottes. Le contrat dédié est
 [`docs/openapi-others-control.yaml`](../../docs/openapi-others-control.yaml), version
-publique commune **158**, avec préfixe de protocole `/v1`.
+publique commune **160**, avec préfixe de protocole `/v1`.
 
 Copiez `api.example.toml` et fournissez un `token_file` distinct de la clé Others et
 de la clé Fernet. Ce fichier doit appartenir au compte de service, être en `0600`
@@ -43,7 +42,7 @@ effectuer sur la VM à préparer.
 Les routes métier exigent `Authorization: Bearer <secret entrant>`. Le JSON de
 directive conserve les quatre champs `apiKey`, `fleetId`, `type`, `targetSector`.
 Le bearer entrant ne remplace jamais `apiKey`. Les stratégies disponibles sont
-`defense_etoile` et `attaque_brutale`. Les coordonnées sont dans `owner_home`
+`defense_etoile`, `attaque_brutale` et `attaque_brutale_avec_desengagement`. Les coordonnées sont dans `owner_home`
 et respectent la parité FCC.
 Les champs inconnus, conversions implicites et formats alternatifs sont rejetés.
 Une réponse `202` ne valide ni les accès à la flotte ni son arrivée : le worker

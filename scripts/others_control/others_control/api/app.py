@@ -4,7 +4,7 @@ import json
 import sqlite3
 from urllib.request import urlopen
 
-from fastapi import FastAPI, Header, Query, Response
+from fastapi import FastAPI, Path, Header, Query, Response
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException
 
@@ -86,6 +86,14 @@ def create_app(settings, api_settings, *, probe_game=True):
         rows = repo.list(fleetId, limit=limit, offset=offset)
         return DirectivePage(directives=[present(repo.get(row['id'])) for row in rows],
                              nextOffset=offset+len(rows) if len(rows)==limit else None)
+
+    @app.get('/v1/fleets/{fleetId}/directive', response_model=Directive, operation_id='getFleetDirective')
+    def current(fleetId: str = Path(pattern=r'^fleet_[A-Za-z0-9_-]{1,100}$')):
+        """Return the non-terminal assignment, including queued fleets. No assignment returns 404 fleet_not_managed."""
+        row = Repository(settings).current(fleetId)
+        if row is None:
+            return error(404, 'fleet_not_managed')
+        return present(row)
 
     @app.get('/v1/directives/{directiveId}', response_model=Directive, operation_id='getDirective')
     def show(directiveId: str):

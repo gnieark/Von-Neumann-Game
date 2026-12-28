@@ -178,7 +178,13 @@
         "weight": 0
       },
       "ancestral_reliquary": {
-        "weight": 0
+        "weight": 0,
+        "transport": {
+          "enabled": false,
+          "intervalSeconds": 21600,
+          "probabilityPercent": 25,
+          "cooldownSeconds": 86400
+        }
       },
       "oracle": {
         "weight": 20,

@@ -2,6 +2,15 @@
 
 Toutes les modifications notables de Von Neumann Game seront documentées ici, avec une attention particulière aux changements qui peuvent impacter les frontends et les intégrations API.
 
+## 2026-12-28
+
+### Added
+
+- API **v160** et Others Control **0.6.0** — [Transport du Reliquaire ancestral](docs/reliquary-transport.md). Les arrêts en soute peuvent attirer les Others aux paliers de 6, 12 et 18 heures. Le danger et la génération aléatoire du scénario restent désactivés par défaut.
+- Le jeu équipe une flotte temporaire du compte système et confie la stratégie `attaque_brutale_avec_desengagement` au gestionnaire. `GET /v1/fleets/{fleetId}/directive` confirme la prise en charge, file comprise. `GET /health/ready` indique aussi `apiVersion`.
+- `DELETE /api/others/fleets/{fleetId}` engage le retrait définitif des flottes temporaires. La lecture de flotte expose `temporary`, le statut `withdrawing` et le code `404 others_fleet_gone` pour une disparition confirmée au propriétaire. Les erreurs de transport conservent la directive.
+- Appliquer `scripts/one-shot-scripts/migrate-reliquary-transport.php` avec `--apply --init-owner` avant mise à jour des processus PHP. Configurer le worker `scripts/others-intervention-worker.php` séparément du scheduler. La reprise des Reliquaires déjà embarqués se fait explicitement avec `--apply --activate`.
+
 ## 2026-12-17
 
 ### Added

@@ -58,6 +58,50 @@ final class SchemaInitializer
         return [$this->driver === 'mysql' ? $this->withMysqlEngine($sql) : $sql];
     }
 
+    public function transportStatements(): array
+    {
+        $id = $this->driver === 'mysql' ? 'INT AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+        $statements = [
+            "CREATE TABLE IF NOT EXISTS system_accounts (
+                role_name VARCHAR(48) PRIMARY KEY, player_id INTEGER NOT NULL, UNIQUE(player_id),
+                FOREIGN KEY(player_id) REFERENCES players(id)
+            )",
+            "CREATE TABLE IF NOT EXISTS reliquary_transport_stays (
+                id $id, delivery_id INTEGER NOT NULL, current_delivery INTEGER UNIQUE,
+                sector_x INTEGER NOT NULL, sector_y INTEGER NOT NULL, sector_z INTEGER NOT NULL,
+                probe_id INTEGER, started_at BIGINT, elapsed BIGINT NOT NULL DEFAULT 0,
+                revision INTEGER NOT NULL DEFAULT 1, milestone INTEGER NOT NULL DEFAULT 0,
+                seed VARCHAR(64) NOT NULL, triggered_at INTEGER, engaged INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY(delivery_id) REFERENCES reliquary_deliveries(id)
+            )",
+            "CREATE TABLE IF NOT EXISTS reliquary_transport_checks (
+                stay_id INTEGER NOT NULL, milestone INTEGER NOT NULL, outcome VARCHAR(32) NOT NULL,
+                roll INTEGER, original_milestone INTEGER, checked_at BIGINT NOT NULL,
+                PRIMARY KEY(stay_id,milestone), FOREIGN KEY(stay_id) REFERENCES reliquary_transport_stays(id)
+            )",
+            "CREATE TABLE IF NOT EXISTS others_interventions (
+                id $id, stay_id INTEGER NOT NULL, milestone INTEGER NOT NULL, revision INTEGER NOT NULL,
+                target_key VARCHAR(96) UNIQUE, requested_at BIGINT NOT NULL, owner_id INTEGER,
+                origin_sector VARCHAR(96), probes INTEGER, escorts INTEGER, fleet_public_id VARCHAR(96) UNIQUE,
+                created_at BIGINT, confirmed_at BIGINT, withdrawal_at BIGINT, withdrawal_count INTEGER,
+                purged_at BIGINT, failed_at BIGINT, UNIQUE(stay_id,milestone),
+                FOREIGN KEY(stay_id) REFERENCES reliquary_transport_stays(id)
+            )",
+            "CREATE TABLE IF NOT EXISTS others_control_dispatches (
+                intervention_id INTEGER PRIMARY KEY, request_key VARCHAR(80) NOT NULL UNIQUE,
+                instance_url VARCHAR(255), key_id INTEGER, encrypted_key TEXT,
+                state VARCHAR(24) NOT NULL, directive_id VARCHAR(128), phase VARCHAR(128),
+                sent_at BIGINT, next_at BIGINT NOT NULL, lease_token VARCHAR(64), lease_until BIGINT,
+                attempts INTEGER NOT NULL DEFAULT 0, last_error VARCHAR(64),
+                FOREIGN KEY(intervention_id) REFERENCES others_interventions(id)
+            )",
+            "CREATE TABLE IF NOT EXISTS others_gone_fleets (
+                public_id VARCHAR(96) PRIMARY KEY, player_id INTEGER NOT NULL, gone_at BIGINT NOT NULL
+            )",
+        ];
+        return $this->driver === 'mysql' ? array_map($this->withMysqlEngine(...), $statements) : $statements;
+    }
+
     public function reliquaryStatements(): array
     {
         $id = $this->driver === 'mysql' ? 'INT AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
@@ -1086,7 +1130,7 @@ final class SchemaInitializer
             "CREATE INDEX IF NOT EXISTS idx_forum_messages_post_recent ON forum_messages(post_id, created_at, id)",
         ];
 
-        $statements = [...$statements, ...$this->detachedMannyStatements(), $this->othersKnownDepotsStatement(), ...$this->sectorStorageStatements(), ...$this->probeLootingStatements(), ...$this->schedulerStorageRecoveryStatements(), ...$this->reliquaryStatements()];
+        $statements = [...$statements, ...$this->detachedMannyStatements(), $this->othersKnownDepotsStatement(), ...$this->sectorStorageStatements(), ...$this->probeLootingStatements(), ...$this->schedulerStorageRecoveryStatements(), ...$this->reliquaryStatements(), ...$this->transportStatements()];
 
         $statements = array_values(array_filter($statements, static fn(string $statement): bool => $statement !== ''));
 
