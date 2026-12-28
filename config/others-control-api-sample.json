@@ -1,4 +1,7 @@
 {
   "baseUrl": "",
-  "secret": ""
+  "secret": "",
+  "resolveAddress": "",
+  "caFile": "/etc/internal-pki/ca.pem",
+  "keyFile": "/etc/von-neumann/others-dispatch.key"
 }

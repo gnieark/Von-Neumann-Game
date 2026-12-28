@@ -23,6 +23,7 @@ final class OthersCommandService
     {
         if ($key === null) {
             return $this->transaction->run(function () use ($command, $player, $method, $path): ApiResponse {
+                $this->othersIdempotency->lockAccount($player->id);
                 $response = $command();
                 $this->othersAudit?->record($player->id, 'http', $method . ' ' . $path, $response->status < 400 ? 'accepted' : 'refused');
                 return $response;

@@ -224,6 +224,21 @@ final class AppFactory
 
     public function schedulerService(?PDO $pdo = null): SchedulerService
     {
+        return $this->schedulerComponents($pdo)[0];
+    }
+
+    public function interventionWorker(PDO $pdo, ?\Closure $request = null, ?array $config = null): \VonNeumannGame\Service\InterventionWorker
+    {
+        [, $service, $sectors] = $this->schedulerComponents($pdo);
+        $config ??= $this->configLoader()->load('others-control-api');
+        return new \VonNeumannGame\Service\InterventionWorker(
+            new \VonNeumannGame\Repository\DispatchRepository($pdo), $service, $sectors,
+            $this->gameplayConfig()['intelligentLife']['scenarios']['ancestral_reliquary']['transport'] ?? [],
+            $config, $request ?? new \VonNeumannGame\Service\OthersControlClient($config));
+    }
+
+    private function schedulerComponents(?PDO $pdo): array
+    {
         $pdo ??= $this->pdo();
         (new \VonNeumannGame\Repository\StorageMigrationRepository($pdo))->assertReady();
         $appConfig = $this->appConfig();
@@ -309,10 +324,12 @@ final class AppFactory
             ]),
         );
 
-        return new SchedulerService($scheduledEvents, $probes, $movements, $movementService, $mannyService, $trajectoryProcessor, $othersService, $sectorEffects, $anomalyBroadcasts,
+        return [new SchedulerService($scheduledEvents, $probes, $movements, $movementService, $mannyService, $trajectoryProcessor, $othersService, $sectorEffects, $anomalyBroadcasts,
             new \VonNeumannGame\Database\SchedulerRetryPolicy($appConfig['schedulerMiningRetryDelays'] ?? [1, 5, 15, 60, 300], $appConfig['schedulerMiningConflictAlertSeconds'] ?? 900),
             craftingRetries: new \VonNeumannGame\Database\SchedulerRetryPolicy($appConfig['schedulerCraftingRetryDelays'] ?? [1, 5, 15, 60, 300], $appConfig['schedulerCraftingConflictAlertSeconds'] ?? 900),
-            storageRetries: new \VonNeumannGame\Database\SchedulerRetryPolicy($appConfig['schedulerStorageRetryDelays'] ?? [1, 5, 15, 60, 300], $appConfig['schedulerStorageConflictAlertSeconds'] ?? 900));
+            storageRetries: new \VonNeumannGame\Database\SchedulerRetryPolicy($appConfig['schedulerStorageRetryDelays'] ?? [1, 5, 15, 60, 300], $appConfig['schedulerStorageConflictAlertSeconds'] ?? 900),
+            transportRisk: fn($event) => (new \VonNeumannGame\Repository\TransportRepository($pdo))->process(
+                $event, $gameplayConfig['intelligentLife']['scenarios']['ancestral_reliquary']['transport'] ?? [], $sectorService, time())), $othersService, $sectorService];
     }
 
     public function authService(PDO $pdo): AuthService

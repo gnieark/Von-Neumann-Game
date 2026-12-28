@@ -81,6 +81,12 @@ final class ProbeMovementRepository
         return $row ? $this->hydrate($row) : null;
     }
 
+    public function transportTransition(ProbeMovement $movement, bool $arrival): void
+    {
+        (new TransportRepository($this->pdo))->movement($movement->probeId,
+            strtotime($arrival ? $movement->arrivalAt : $movement->preparationEndsAt), $arrival);
+    }
+
     public function save(ProbeMovement $movement): void
     {
         $movement->updatedAt = gmdate('c');

@@ -33,6 +33,24 @@ class ControlApiTests(ManagerCase):
     def submit_http(self, **kwargs):
         return self.client.post('/v1/directives',json=payload(**kwargs),headers=self.headers)
 
+    def test_current_fleet_ignores_history_and_includes_queue(self):
+        path = '/v1/fleets/fleet_a/directive'
+        self.assertEqual(401, self.client.get(path).status_code)
+        missing = self.client.get(path, headers=self.headers)
+        self.assertEqual((404, 'fleet_not_managed'), (missing.status_code, missing.json()['error']['code']))
+        data = payload()
+        data['type'] = 'attaque_brutale_avec_desengagement'
+        created = self.client.post('/v1/directives',json=data,headers=self.headers)
+        self.assertEqual(202,created.status_code)
+        current = self.client.get(path, headers=self.headers)
+        self.assertEqual(200, current.status_code)
+        self.assertEqual('queued',current.json()['status'])
+        self.assertEqual(created.json()['directiveId'], current.json()['directiveId'])
+        self.assertNotIn(data['apiKey'],current.text)
+        self.repo.request_stop(current.json()['directiveId'])
+        Supervisor(self.settings).tick()
+        self.assertEqual(404,self.client.get(path,headers=self.headers).status_code)
+
     def test_attack_directive_is_admitted_and_replayed_with_immutable_type(self):
         data = payload()
         data['type'] = 'attaque_brutale'

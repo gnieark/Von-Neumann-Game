@@ -63,7 +63,7 @@ def run_worker(
                     result = controller.run_activity_cycle()
                 retry_delay = 5.0
             except ApiRequestError as error:
-                if error.status in {401, 403, 404}:
+                if error.access_denied:
                     logger(f'Erreur API définitive : {error}')
                     return 1
                 delay = max(error.retry_after_seconds or 0.0, retry_delay,

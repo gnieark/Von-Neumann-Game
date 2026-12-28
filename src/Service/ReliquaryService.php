@@ -79,7 +79,7 @@ final class ReliquaryService
                 if ($other['recipient_probe_id'] !== null) {
                     $this->send((int) $other['recipient_probe_id'], $source->sector, $source->senderId, $source->senderName,
                         sprintf(ReliquaryText::VISITOR, $player->username));
-                    $this->deliveries->recordContact($id, (int) $other['player_id'], 'informed', null);
+                    $this->deliveries->recordContact($id, (int) $other['player_id'], 'superseded', null);
                 }
             }
             return $result;

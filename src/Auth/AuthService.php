@@ -140,7 +140,7 @@ final class AuthService
         $this->sessions->revokeSession($token);
     }
 
-    public function getPlayerFromBearerToken(?string $authorizationHeader): ?Player
+    public function getPlayerFromBearerToken(?string $authorizationHeader, bool $allowSystem = false): ?Player
     {
         $token = $this->extractBearerToken($authorizationHeader);
         if ($token === null) {
@@ -159,6 +159,7 @@ final class AuthService
         if ($this->apiKeys !== null) {
             $apiKey = $this->apiKeys->findValidByToken($token);
             if ($apiKey !== null) {
+                if (!$allowSystem && $this->players->isSystem($apiKey->playerId)) { return null; }
                 if ($this->shouldRefreshLastUsedAt($apiKey->lastUsedAt)) {
                     $this->apiKeys->touch($apiKey);
                 }

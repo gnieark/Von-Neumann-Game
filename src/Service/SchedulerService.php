@@ -41,6 +41,7 @@ final class SchedulerService
         private readonly ?\Closure $craftingObserver = null,
         private readonly SchedulerRetryPolicy $storageRetries = new SchedulerRetryPolicy(),
         private readonly ?\Closure $storageObserver = null,
+        private readonly ?\Closure $transportRisk = null,
     ) { $this->storageRecovery = $events->storageRecovery(); }
 
     /**
@@ -194,6 +195,7 @@ final class SchedulerService
             self::ASTEROID_TRAJECTORY_PHASE => $this->processAsteroidTrajectoryPhase($event),
             'sector.effect' => $this->processSectorEffect($event),
             'anomaly.broadcast' => $this->processAnomalyBroadcast($event),
+            'reliquary.transport_risk' => ($this->transportRisk ?? throw new \LogicException('Transport scheduler missing.'))($event),
             self::OTHERS_ACTION => $this->processOthersAction($event),
             self::MISSILE_PROJECTILE => $this->processMissileProjectile($event),
             default => throw new \RuntimeException('Unsupported scheduled event type: ' . $event->type),

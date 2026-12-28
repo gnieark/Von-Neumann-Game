@@ -13,6 +13,11 @@ final class OthersRepository
 
     public function __construct(private readonly PDO $pdo) {}
 
+    public function lifecycle(): Others\FleetLifecycle
+    {
+        return new Others\FleetLifecycle($this->pdo);
+    }
+
     public function transaction(callable $operation): mixed
     {
         return (new \VonNeumannGame\Database\StorageTransaction($this->pdo))->run($operation);
@@ -293,6 +298,7 @@ final class OthersRepository
             }
 
             $fleetId = (int) $mothership['fleet_id'];
+            $this->lifecycle()->remember(['public_id'=>$mothership['fleet_public_id'], 'player_id'=>$mothership['player_id']]);
             $shipRows = $this->fetchRowsByValues('others_ships', 'fleet_id', [$fleetId], 'id,public_id');
             $shipIds = array_map(static fn(array $row): int => (int) $row['id'], $shipRows);
             $shipPublicIds = array_map(static fn(array $row): string => (string) $row['public_id'], $shipRows);

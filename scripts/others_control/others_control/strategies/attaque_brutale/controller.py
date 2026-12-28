@@ -2,6 +2,7 @@
 
 from collections import Counter
 import random
+import time
 
 from others_control.game_api.contracts import require_string
 from others_control.game_api.errors import ApiContractError, ApiRequestError
@@ -13,7 +14,7 @@ from others_control.strategies.defense_etoile.controller import DefenseEtoileAtt
 from others_control.strategies.defense_etoile.formation import ship_sector
 from others_control.strategies.defense_etoile.installation import FleetInstallation, InstallationState
 from others_control.strategies.defense_etoile.models import CycleResult
-from .state import AttackState, Shot
+from .state import AttackState, MissionAttackState, Shot
 from .targets import offensive_targets, threats
 
 TERMINAL_ACTIONS = {'succeeded', 'failed', 'canceled'}
@@ -21,6 +22,8 @@ ACTIVE_ACTIONS = {'queued', 'running', 'cancel_requested'}
 
 
 class AttaqueBrutale(DefenseEtoileAttente):
+    state_class = AttackState
+
     def __init__(self, *args, rng=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.rng = rng or random.SystemRandom()
@@ -31,7 +34,7 @@ class AttaqueBrutale(DefenseEtoileAttente):
         if self.attack is None or self.attack.directive_id != directive_id:
             shots = self.attack.shots if self.attack is not None else {}
             transfers = self.attack.transfers if self.attack is not None else {}
-            self.attack = AttackState(directive_id, target, shots=shots, transfers=transfers)
+            self.attack = self.state_class(directive_id, target, shots=shots, transfers=transfers)
             self.installation = InstallationState(directive_id, target)
         elif self.attack.target != target:
             raise ManagerError('attack_target_mismatch')
@@ -78,6 +81,9 @@ class AttaqueBrutale(DefenseEtoileAttente):
                 action = self.api.get_action(identifier)
             except ApiRequestError as error:
                 if error.status == 404:
+                    self.api.get_fleet(self.fleet_id)
+                    if error.code not in {'others_action_not_found', 'not_found'}:
+                        raise
                     raise ManagerError('attack_action_unresolved') from None
                 raise
         if action.get('status') not in TERMINAL_ACTIONS | ACTIVE_ACTIONS:
@@ -273,6 +279,8 @@ class AttaqueBrutale(DefenseEtoileAttente):
                 self._retreat('mothership_damage')
             elif not escorts:
                 self._retreat('escorts_destroyed')
+        if isinstance(self.attack, MissionAttackState) and self.attack.stage == 'retreating':
+            return self._withdraw(mother, ships, result, None)
         scan = self._scan(mother) if self.attack.current is not None and mother.get('status') != 'transit' else None
         ammunition = self._ammunition(ships)
         if scan is not None:
@@ -300,7 +308,11 @@ class AttaqueBrutale(DefenseEtoileAttente):
             self.attack.phase = 'attack_waiting_scan'
             return result
         # Une sonde partie n'est jamais poursuivie ; observation fraîche à chaque cycle.
-        targets = offensive_targets(scan, self.api.get_autonomous_units(mother['id']))
+        units = self.api.get_autonomous_units(mother['id'])
+        targets = offensive_targets(scan, units)
+        if self._empty_sector_timeout(scan, units, targets):
+            self._retreat('empty_sector')
+            return self._withdraw(mother, ships, result, scan)
         local = [s for s in escorts if ship_sector(s) == self.attack.target and s.get('status') != 'transit']
         self._fire(targets, {s['id']: ammunition.get(s['id'], []) for s in local}, result)
         self._supply(mother, local, ammunition, result)
@@ -316,6 +328,9 @@ class AttaqueBrutale(DefenseEtoileAttente):
             self.attack.phase = 'attack_waiting_targets'
         return result
 
+    def _empty_sector_timeout(self, scan, units, targets):
+        return False
+
     def run_activity_cycle(self):
         if self.attack.stage == 'regenerating':
             # Vérifier la survie du porteur même entre deux cycles de maintenance.
@@ -326,3 +341,37 @@ class AttaqueBrutale(DefenseEtoileAttente):
                 raise StrategyFinished('mothership_destroyed')
             return super().run_activity_cycle()
         return self.run_cycle()
+
+
+class MissionAttack(AttaqueBrutale):
+    state_class = MissionAttackState
+
+    def _withdraw(self, mother, ships, result, scan):
+        self.api.withdraw_fleet(self.fleet_id, f'{self.attack.directive_id}:withdraw')
+        self.attack.phase = 'withdrawing'
+        raise StrategyFinished('withdrawing')
+
+    def _empty_sector_timeout(self, scan, units, targets):
+        now = time.time()
+        state = self.attack
+        if (state.current != state.target or 'probes' not in scan or scan['probes']
+                or targets or any(u.get('kind') == 'manny' for u in units)):
+            state.empty_since = state.last_observation = None
+            return False
+        if state.last_observation is None or not 0 <= now - state.last_observation <= 300:
+            state.empty_since = now
+        state.last_observation = now
+        return now - state.empty_since >= 3600
+
+    def run_cycle(self):
+        try:
+            return super().run_cycle()
+        except (ConnectionError, ApiRequestError, ApiContractError):
+            self.attack.empty_since = self.attack.last_observation = None
+            raise
+
+    def _scan(self, mother):
+        scan = super()._scan(mother)
+        if scan is None:
+            self.attack.empty_since = self.attack.last_observation = None
+        return scan

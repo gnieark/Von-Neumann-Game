@@ -25,3 +25,9 @@ class AttackState:
     # Une tentative de réapprovisionnement possède sa propre identité persistante.
     transfers: dict[str, str] = field(default_factory=dict)
     sequence: int = 0
+
+
+@dataclass
+class MissionAttackState(AttackState):
+    empty_since: float | None = None
+    last_observation: float | None = None

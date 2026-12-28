@@ -296,6 +296,57 @@ final class OthersService
         });
     }
 
+    public function withdrawFleet(array $fleet, SectorCoordinates $home): array
+    {
+        $life = $this->others->lifecycle();
+        $row = $life->intervention($fleet['public_id'], true);
+        if (!$row) {
+            throw new OthersActionException(403, 'fleet_withdrawal_forbidden', 'Only temporary fleets can withdraw.');
+        }
+        if (!$row['withdrawal_at']) {
+            $now = time();
+            $directions = [];
+            $ships = $this->others->findActiveShipsByFleetId((int)$fleet['id']);
+            $life->beginWithdrawal((int)$row['id'], count($ships), $now);
+            foreach ($ships as $member) {
+                $ship = $this->persistence->locks->lock('ship', (int)$member['id']);
+                if (!$ship || $ship['destroyed_at'] !== null) { continue; }
+                $this->interruptDepotConstructions((int)$ship['id'], gmdate('c',$now), 'carrier_departure');
+                $this->interruptInventoryTransfers($ship, gmdate('c',$now), 'carrier_departure');
+                if (in_array($ship['status'], ['preparing','transit'], true)) {
+                    $life->preserveDeparture((int)$ship['current_action_id'], gmdate('c',$now));
+                    continue;
+                }
+                $this->persistence->destruction->terminateCarrierWork((int)$ship['id'], gmdate('c',$now));
+                $this->persistence->destruction->failShipLaunches(['ship_id'=>$ship['id'],'now'=>gmdate('c',$now)]);
+                $life->interrupt((int)$ship['id'], gmdate('c',$now));
+                $ship = $this->others->findShipByPublicId($ship['public_id']);
+                if ($ship['deuterium_stock'] < $ship['deuterium_capacity']) {
+                    $ship = $this->others->fillShipDeuteriumTank($ship['public_id']);
+                }
+                $origin = \VonNeumannGame\Repository\TransportRepository::sector($ship);
+                $key = implode(',', $origin->toArray());
+                $neighbors = $this->grid->getNeighbors($origin);
+                $directions[$key] ??= $neighbors[random_int(0,count($neighbors)-1)];
+                $this->moveShipToTargetLocked($ship, $directions[$key], [], $home);
+            }
+            $row = $life->intervention($fleet['public_id']);
+        }
+        return ['fleetId'=>$fleet['public_id'], 'status'=>'withdrawing',
+            'acceptedAt'=>gmdate('Y-m-d\TH:i:s\Z',(int)$row['withdrawal_at']), 'shipCount'=>(int)$row['withdrawal_count']];
+    }
+
+    public function discardUnconfirmedFleet(array $fleet): void
+    {
+        $now = gmdate('c');
+        foreach ($this->others->findActiveShipsByFleetId((int)$fleet['id']) as $ship) {
+            $this->persistence->locks->lock('ship', (int)$ship['id']);
+            $this->interruptDepotConstructions((int)$ship['id'], $now, 'carrier_destroyed');
+            $this->interruptInventoryTransfers($ship, $now, 'carrier_destroyed');
+        }
+        $this->others->lifecycle()->purge($fleet, true);
+    }
+
     public function moveFleet(array $fleet, array $payload, SectorCoordinates $homeSector): array
     {
         $excludeShipIds = array_key_exists('excludeShipIds', $payload) ? $payload['excludeShipIds'] : [];
@@ -865,6 +916,12 @@ final class OthersService
                 return;
             }
             if ($action['status'] === 'running' && $action['phase'] === 'transit') {
+                $life = $this->others->lifecycle();
+                if ($life->withdrawing((int)$action['fleet_id'])) {
+                    $this->persistence->action->finishMovementAction(['result'=>'{}','now'=>$now,'id'=>(int)$action['id']]);
+                    $life->finishLeg((int)$action['fleet_id'], (int)$action['movement_ship_id'], $now);
+                    return;
+                }
                 $result = ['outcome' => 'arrived'];
                 $this->persistence->action->finishMovementAction(['result' => json_encode($result, JSON_THROW_ON_ERROR), 'now' => $now, 'id' => (int) $action['id']]);
                 $this->persistence->movement->arriveMovement(['now' => $now, 'id' => (int) $action['id']]);
@@ -1156,7 +1213,7 @@ final class OthersService
         if ($outputSpace > 0.0) { $this->persistence->production->releaseCraftCapacity(['reserved_floor' => $outputSpace, 'reserved_decrease' => $outputSpace, 'now' => $now, 'id' => (int) $ship['id']]); }
     }
 
-    private function createCraftedMissileItem(int $shipId, string $now): array
+    public function createCraftedMissileItem(int $shipId, string $now): array
     {
         $publicId = OthersRepository::publicId('item');
         $this->persistence->combat->createCraftedMissile(['public_id' => $publicId, 'ship_id' => $shipId, 'metadata' => json_encode(['technology' => 'others', 'recipe' => 'missile', 'fabricator' => 'others', 'craftedAt' => $now], JSON_THROW_ON_ERROR), 'now' => $now]);
@@ -1485,6 +1542,7 @@ final class OthersService
         if ($ship['type'] === 'mothership') {
             $this->persistence->destruction->dissolveFleet(['now' => $now, 'id' => (int) $ship['fleet_id']]);
         }
+        $this->others->lifecycle()->finishIfEmpty((int)$ship['fleet_id']);
         if ($destroyedTarget && $responsiblePlayerId !== null && $this->players !== null) {
             $this->players->recordOthersShipDestroyed($responsiblePlayerId, $ship['type'] === 'mothership');
         }

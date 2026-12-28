@@ -127,6 +127,7 @@ final class DetachedStorageContainerRepository
             if($version!==false && (int)$version!==$container->storageVersion()){throw new \VonNeumannGame\Service\MannyActionException(409,'inventory_changed','Container changed; reload before updating.');}
             $this->upsertContainer($sector, $container);
             $this->replaceChildren($container);
+            (new TransportRepository($this->pdo))->movedContainer($container->getId(), $sector);
             $this->pdo->prepare('UPDATE detached_storage_containers SET storage_version=storage_version+1 WHERE object_id=?')->execute([$container->getId()]);
             $container->markStorageVersion(($version === false ? 1 : (int)$version) + 1);
             if ($ownsTransaction) {

@@ -3,7 +3,7 @@ openapi: 3.0.3
 # Internal SQL stock lifecycle/forgotten-Manny migration does not alter public stock representations.
 info:
   title: Von Neumann Game — Others API
-  version: '159'
+  version: '160'
   description: >
     Authenticated endpoints are rate-limited per bearer token using a shared
     sliding window. Whenever the rate limiter is consulted and available,
@@ -683,7 +683,46 @@ paths:
               schema:
                 "$ref": "#/components/schemas/OthersFleetResponse"
         '404':
-          "$ref": "#/components/responses/NotFound"
+          description: >-
+            others_fleet_gone confirms that the authenticated owner's fleet is gone.
+            others_fleet_not_found covers unknown and foreign identifiers. A generic
+            404 does not establish that the fleet has disappeared.
+    delete:
+      tags: [Others]
+      summary: Withdraw an owned temporary fleet permanently
+      description: >-
+        Empty request. The game chooses an ordinary departure for stationary ships.
+        Existing movements continue. Survivors disappear at the end of their transit.
+        Repeated requests return the original departure. Commands and cancellations
+        on withdrawing fleets and their ships are rejected with 409 fleet_withdrawing.
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '202':
+          description: Withdrawal scheduled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [fleetId, status, acceptedAt, shipCount]
+                properties:
+                  fleetId: {type: string}
+                  status: {type: string, enum: [withdrawing]}
+                  acceptedAt: {type: string, format: date-time}
+                  shipCount: {type: integer, minimum: 0}
+        '400':
+          description: Missing or invalid idempotency key, unexpected body or query
+        '401':
+          description: Authentication required
+        '403':
+          description: fleet_withdrawal_forbidden for a permanent fleet, or missing Others rights
+        '404':
+          description: Unknown or foreign fleet
+        '409':
+          description: idempotency_key_conflict
   "/api/others/fleets/{fleetId}/visited-sectors":
     parameters:
     - "$ref": "#/components/parameters/FleetId"
@@ -3126,12 +3165,16 @@ components:
           "$ref": "#/components/schemas/OthersShip"
     OthersFleet:
       type: object
-      required: [id, status, ships, activeActions, missileEngagements, createdAt, updatedAt]
+      required: [id, status, temporary, ships, activeActions, missileEngagements, createdAt, updatedAt]
       properties:
         id:
           type: string
         status:
           type: string
+          enum: [active, withdrawing]
+        temporary:
+          type: boolean
+          description: The game permits permanent withdrawal of this fleet.
         ships:
           type: array
           items:

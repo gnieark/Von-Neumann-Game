@@ -207,6 +207,9 @@ final class ProbeMovementService
         }
 
         $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+        if ($movement->status === 'preparing' && $this->isAtOrAfter($now, $movement->preparationEndsAt)) {
+            $this->movements->transportTransition($movement, false);
+        }
         if ($this->isAtOrAfter($now, $movement->arrivalAt)) {
             $movement->status = 'arrived';
             $this->movements->save($movement);
@@ -231,6 +234,7 @@ final class ProbeMovementService
                     ProbeReinstantiationService::TERMINAL_REASON_DUST,
                 ) ?? $probe;
             }
+            $this->movements->transportTransition($movement, true);
             $alreadyVisited = $this->visitedSectors->getVisitedSectorByPlayerId($probe->playerId, $movement->target) !== null;
             $this->visitedSectors->markVisitedByProbe($probe->playerId, $probe->id, $movement->target);
             $this->missions?->completeReadyOracleMissions($probe);

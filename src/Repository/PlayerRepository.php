@@ -12,6 +12,13 @@ final class PlayerRepository
 {
     public function __construct(private readonly PDO $pdo) {}
 
+    public function isSystem(int $id): bool
+    {
+        $stmt = $this->pdo->prepare('SELECT 1 FROM system_accounts WHERE player_id=?');
+        $stmt->execute([$id]);
+        return (bool)$stmt->fetchColumn();
+    }
+
     public function createPlayer(string $username, ?string $displayName, ?string $passwordHash = null, ?SectorCoordinates $homeSector = null): Player
     {
         $homeSector ??= SectorCoordinates::origin();

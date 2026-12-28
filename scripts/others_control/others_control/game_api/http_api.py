@@ -12,7 +12,7 @@ from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 from others_control.game_api.contracts import parse_json_object, parse_retry_after, require_mapping, require_string
-from others_control.game_api.errors import ApiContractError, ApiRequestError
+from others_control.game_api.errors import ApiContractError, ApiRequestError, FleetGone
 from others_control.game_api.identifiers import command_idempotency_key
 from others_control.game_api.models import Coordinates
 from others_control.game_api.ports import ApiObserver
@@ -52,9 +52,22 @@ class HttpOthersApi:
             self.observer.ship(ship)
         return ship
 
+    def withdraw_fleet(self, fleet_id: str, key: str) -> dict[str, Any]:
+        result = self._request("DELETE", f"/api/others/fleets/{quote(fleet_id, safe='')}", idempotency_key=key)
+        if result.get("fleetId") != fleet_id or result.get("status") != "withdrawing":
+            raise ApiContractError("Retrait non confirmé.")
+        return result
+
     def get_fleet(self, fleet_id: str) -> dict[str, Any]:
-        body = self._request("GET", f"/api/others/fleets/{quote(fleet_id, safe='')}")
-        fleet = require_mapping(body.get("fleet"), "fleet")
+        try:
+            body = self._request("GET", f"/api/others/fleets/{quote(fleet_id, safe='')}")
+            fleet = require_mapping(body.get("fleet"), "fleet")
+        except ApiRequestError as error:
+            if error.status == 404 and error.code == "others_fleet_gone":
+                raise FleetGone() from None
+            raise
+        except ApiContractError as error:
+            raise ConnectionError("Lecture de flotte illisible") from error
         if self.observer is not None:
             self.observer.fleet(fleet)
         return fleet
@@ -449,7 +462,7 @@ class HttpOthersApi:
         headers = {
             "Accept": "application/json",
             "Authorization": f"Bearer {self.api_token}",
-            "User-Agent": "von-neumann-others-control/0.4.0",
+            "User-Agent": "von-neumann-others-control/0.6.0",
         }
         data = None
         if payload is not None:
@@ -505,7 +518,10 @@ class HttpOthersApi:
             if self.limiter is not None:
                 self.limiter.observe(error.headers)
             raw_body = error.read()
-            parsed = parse_json_object(raw_body, allow_empty=True)
+            try:
+                parsed = parse_json_object(raw_body, allow_empty=True)
+            except ApiContractError:
+                parsed = {}
             api_error = parsed.get("error") if isinstance(parsed, dict) else None
             error_data = api_error if isinstance(api_error, dict) else {}
             retry_after = parse_retry_after(error.headers.get("Retry-After"))

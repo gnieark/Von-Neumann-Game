@@ -77,7 +77,7 @@ final class ReliquaryRepository
             $this->query('INSERT INTO reliquary_contacts(delivery_id,player_id,decision) VALUES(?,?,?)', [$id, $player, $decision]);
         }
         $this->query('UPDATE reliquary_contacts SET decision=?,last_movement_id=?,message_id=?,informed_at=? WHERE delivery_id=? AND player_id=?',
-            [$decision, $movement, $message, $decision === 'informed' ? gmdate('c') : null, $id, $player]);
+            [$decision, $movement, $message, in_array($decision, ['informed','superseded','carrier'], true) ? gmdate('c') : null, $id, $player]);
     }
 
     public function closeForm(int $message): void
@@ -120,7 +120,7 @@ final class ReliquaryRepository
 
         $mission = (new MissionRepository($this->pdo))->create(
             $player, 'first_contact.ancestral_reliquary', 'Le Reliquaire ancestral',
-            'Transportez le Reliquaire ancestral jusqu’à la planète sœur. Les Others semblent s’intéresser à cet objet.',
+            'Transportez le Reliquaire ancestral jusqu’à la planète sœur.',
             Mission::STEP_ORDER_SEQUENTIAL,
             ['scenario' => 'ancestral_reliquary', 'destinationSector' => $this->destination($id)->toArray()],
         );
@@ -142,7 +142,23 @@ final class ReliquaryRepository
         $now = gmdate('c');
         $this->query('INSERT INTO reliquary_custody(delivery_id,location_kind,probe_id,player_id,created_at) VALUES(?,?,?,?,?)',
             [$id, $kind, $probeId, $player, $now]);
+        $transport = new TransportRepository($this->pdo);
+        $transport->custody($id, $kind === 'onboard' ? $probeId : null, time(), $kind === 'black_hole_trap');
         if ($kind === 'onboard') {
+            $contact = $this->contact($id, $player);
+            if (!$contact || $contact['decision'] === 'informed') {
+                $source = $this->query("SELECT w.* FROM reliquary_worlds w JOIN neumann_probes p
+                    ON p.sector_x=w.sector_x AND p.sector_y=w.sector_y AND p.sector_z=w.sector_z
+                    WHERE p.id=? AND w.delivery_id=? AND w.world_role='source'", [$probeId, $id])->fetch(PDO::FETCH_ASSOC);
+                if ($source) {
+                    $sector = TransportRepository::sector($source);
+                    (new ProbeMessageRepository($this->pdo))->createForEndpoints(
+                        \VonNeumannGame\Domain\ProbeMessage::ENDPOINT_PLANET, $source['planet_id'], null, null,
+                        \VonNeumannGame\Domain\ProbeMessage::ENDPOINT_PROBE, (string) $probeId, null, $probeId, $sector,
+                        \VonNeumannGame\I18n\ReliquaryText::CARRIER);
+                    $this->recordContact($id, $player, 'carrier', null);
+                }
+            }
             $this->join($id, $player, true);
         } elseif ($kind === 'black_hole_trap') {
             $this->query("UPDATE reliquary_deliveries SET status='failed',failure_reason=?,failed_at=? WHERE id=?", [$kind, $now, $id]);

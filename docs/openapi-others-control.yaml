@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Others fleet control
-  version: '159'
+  version: '160'
   description: Gestionnaire Python sur un hôte distinct. /v1 est le protocole de contrôle
     ; info.version suit la version publique commune. 202 confirme uniquement la persistance.
     Une répétition identique retourne 200 avec la même directive ; un contenu différent
@@ -148,6 +148,89 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DirectivePage'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Not Found
+        '405':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Method Not Allowed
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Conflict
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Content Too Large
+        '415':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unsupported Media Type
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Unprocessable Content
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Service Unavailable
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: Internal Server Error
+      security:
+      - GameBearer: []
+  /v1/fleets/{fleetId}/directive:
+    get:
+      summary: Current
+      description: Return the non-terminal assignment, including queued fleets. No
+        assignment returns 404 fleet_not_managed.
+      operationId: getFleetDirective
+      parameters:
+      - name: fleetId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^fleet_[A-Za-z0-9_-]{1,100}$
+          title: Fleetid
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Directive'
         '401':
           content:
             application/json:
@@ -535,6 +618,7 @@ components:
           enum:
           - defense_etoile
           - attaque_brutale
+          - attaque_brutale_avec_desengagement
           title: Type
         status:
           type: string
@@ -627,6 +711,7 @@ components:
           enum:
           - defense_etoile
           - attaque_brutale
+          - attaque_brutale_avec_desengagement
           title: Type
         targetSector:
           $ref: '#/components/schemas/Sector'
@@ -691,6 +776,10 @@ components:
       title: Live
     Ready:
       properties:
+        apiVersion:
+          type: integer
+          title: Apiversion
+          default: 160
         ready:
           type: boolean
           title: Ready
