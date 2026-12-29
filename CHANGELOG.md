@@ -4,6 +4,10 @@ Toutes les modifications notables de Von Neumann Game seront documentées ici, a
 
 ## 2026-12-29
 
+### Added
+
+- API **v161** — Lorsqu’un relais fusionne plusieurs réseaux SCUT, chaque sonde par défaut déjà couverte reçoit une alerte persistante `scut_network_merged` (phase `scut_merge`). Elle indique les réseaux absorbés et le réseau conservé. La liste des nouveaux contacts se limite aux noms publics des joueurs qui ne partageaient encore aucun réseau SCUT avec vous. L’alerte ne révèle ni la position, ni l’identifiant de sonde, ni l’activité de ces contacts. Aucune migration nécessaire.
+
 ### Fixed
 
 - Les captures d’astéroïdes dans les systèmes très peuplés pouvaient échouer dès que la description du système avant et après capture dépassait 65 535 octets. Sur MySQL et MariaDB, `sector_effects.payload_json` passe en `LONGTEXT`. Pour les bases existantes, exécuter `php scripts/one-shot-scripts/migrate-sector-effect-payload.php --apply`. L’option `--requeue-events=ID,ID,...` permet de reprendre les traversées bloquées par cette erreur en conservant leurs échéances. Sans `--apply`, le script simule les opérations.

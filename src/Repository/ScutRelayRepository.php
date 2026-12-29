@@ -5,12 +5,26 @@ declare(strict_types=1);
 namespace VonNeumannGame\Repository;
 
 use PDO;
+use VonNeumannGame\Database\StorageTransaction;
 use VonNeumannGame\Domain\ScutRelay;
 use VonNeumannGame\Sector\SectorCoordinates;
 
 final class ScutRelayRepository
 {
     public function __construct(private readonly PDO $pdo) {}
+
+    /** Keep the relay transition, network changes and alerts in the same transaction. */
+    public function withActivationLock(int $id, callable $activate): ScutRelay
+    {
+        return (new StorageTransaction($this->pdo))->run(function () use ($id, $activate): ScutRelay {
+            $lock = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+            $stmt = $this->pdo->prepare('SELECT * FROM scut_relays WHERE id = ?' . $lock);
+            $stmt->execute([$id]);
+            $row = $stmt->fetch();
+
+            return $activate($row ? $this->hydrate($row, includeCoverage: false) : null);
+        });
+    }
 
     public function create(?int $createdByProbeId, SectorCoordinates $sector): ScutRelay
     {
@@ -129,7 +143,7 @@ final class ScutRelayRepository
      * @param array<int> $networkIds
      * @return array<ScutRelay>
      */
-    public function findByNetworkIds(array $networkIds): array
+    public function findSummariesByNetworkIds(array $networkIds): array
     {
         $networkIds = array_values(array_unique(array_map('intval', $networkIds)));
         if ($networkIds === []) {
@@ -142,7 +156,7 @@ final class ScutRelayRepository
         );
         $stmt->execute($networkIds);
 
-        return array_map(fn(array $row): ScutRelay => $this->hydrate($row), $stmt->fetchAll());
+        return array_map(fn(array $row): ScutRelay => $this->hydrate($row, includeCoverage: false), $stmt->fetchAll());
     }
 
     public function save(ScutRelay $relay): void
@@ -178,6 +192,9 @@ final class ScutRelayRepository
             'to_network_id' => $toNetworkId,
             'updated_at' => gmdate('c'),
         ]);
+        if ($stmt->rowCount() === 0) {
+            throw new \RuntimeException('SCUT network was already merged by another activation.');
+        }
 
         $coverageStmt = $this->pdo->prepare(
             'UPDATE scut_covered_sectors SET scut_network_id = :to_network_id WHERE scut_network_id = :from_network_id'

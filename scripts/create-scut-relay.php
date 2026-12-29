@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use VonNeumannGame\AppFactory;
 use VonNeumannGame\Repository\NeumannProbeRepository;
+use VonNeumannGame\Repository\ProbeDamageWarningRepository;
 use VonNeumannGame\Repository\ScutNetworkRepository;
 use VonNeumannGame\Repository\ScutRelayRepository;
 use VonNeumannGame\Sector\SectorCoordinates;
@@ -43,6 +44,7 @@ function createScutRelayRun(array $argv): int
         new ScutRelayRepository($pdo),
         new ScutNetworkRepository($pdo),
         $probes,
+        new ProbeDamageWarningRepository($pdo),
     );
 
     $relay = $service->createOffRelay($sector);

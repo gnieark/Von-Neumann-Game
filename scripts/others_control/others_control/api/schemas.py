@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
-API_VERSION = '160'
+API_VERSION = '161'
 
 
 class StrictModel(BaseModel):

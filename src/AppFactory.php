@@ -85,7 +85,7 @@ final class AppFactory
             new \VonNeumannGame\Repository\Storage\InventoryTransferRepositoryFactory($pdo), new \VonNeumannGame\Repository\GerminationDepotRepository($pdo),
             new \VonNeumannGame\Repository\DetachedStorageContainerRepository($pdo), $containers, $mannies, $probes, $storage, probeLootingStorage: $this->probeLootingStorageService($pdo),
         );
-        $scut = new ScutNetworkService(new ScutRelayRepository($pdo), new ScutNetworkRepository($pdo), $probes);
+        $scut = new ScutNetworkService(new ScutRelayRepository($pdo), new ScutNetworkRepository($pdo), $probes, new ProbeDamageWarningRepository($pdo));
         return new MannyService($mannies, $probes, $sectors, $items, $storage, $config, scut: $scut, improvements: $improvements, scheduledEvents: $events, sectorStorageTransfers: $transfers);
     }
 
@@ -167,9 +167,9 @@ final class AppFactory
         $messages = new ProbeMessageRepository($pdo);
         $scutRelays = new ScutRelayRepository($pdo);
         $scutNetworks = new ScutNetworkRepository($pdo);
-        $scut = new ScutNetworkService($scutRelays, $scutNetworks, $probes);
-        $missions = new MissionRepository($pdo);
         $damageWarnings = new ProbeDamageWarningRepository($pdo);
+        $missions = new MissionRepository($pdo);
+        $scut = new ScutNetworkService($scutRelays, $scutNetworks, $probes, $damageWarnings);
         $forum = new ForumRepository($pdo);
         $movements = new ProbeMovementRepository($pdo);
         $asteroidTrajectoryRepository = new AsteroidTrajectoryRepository($pdo);
@@ -266,7 +266,7 @@ final class AppFactory
         $players = new PlayerRepository($pdo);
         $scutRelays = new ScutRelayRepository($pdo);
         $scutNetworks = new ScutNetworkRepository($pdo);
-        $scut = new ScutNetworkService($scutRelays, $scutNetworks, $probes);
+        $scut = new ScutNetworkService($scutRelays, $scutNetworks, $probes, $damageWarnings);
         $missionService = new MissionService($missions, $messages, $gameplayConfig, (string) ($appConfig['worldSeed'] ?? 'default-world'), $sectorService, $probes, $players, $damageWarnings,
             new \VonNeumannGame\Service\ReliquaryService(new \VonNeumannGame\Repository\ReliquaryRepository($pdo), $messages, $players, $damageWarnings, $sectorService, $gameplayConfig));
         $storageTransaction = new \VonNeumannGame\Database\StorageTransaction($pdo);

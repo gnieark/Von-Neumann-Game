@@ -239,6 +239,47 @@ final class NeumannProbeRepository
         return array_map(fn(array $row): NeumannProbe => $this->hydrate($row), $stmt->fetchAll());
     }
 
+    /**
+     * Select only participating default probes, but retain ALL their networks:
+     * two participants may already be connected through an unrelated network.
+     *
+     * @param non-empty-list<int> $networkIds
+     * @return array<int, array{name:string, sector:SectorCoordinates, networks:array<int,true>}> keyed by probe id
+     */
+    public function scutMergeParticipants(array $networkIds): array
+    {
+        $placeholders = implode(',', array_fill(0, count($networkIds), '?'));
+        $stmt = $this->pdo->prepare(
+            "SELECT DISTINCT p.id, p.sector_x, p.sector_y, p.sector_z, u.display_name, u.username, c.scut_network_id
+             FROM players u
+             JOIN neumann_probes p ON p.id = u.default_probe_id AND p.player_id = u.id
+             JOIN scut_covered_sectors c
+               ON c.sector_x = p.sector_x AND c.sector_y = p.sector_y AND c.sector_z = p.sector_z
+             WHERE c.scut_network_id IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM system_accounts WHERE player_id = u.id)
+               AND EXISTS (
+                   SELECT 1 FROM scut_covered_sectors m
+                   WHERE m.sector_x = p.sector_x AND m.sector_y = p.sector_y AND m.sector_z = p.sector_z
+                     AND m.scut_network_id IN ($placeholders)
+               )
+             ORDER BY p.id, c.scut_network_id"
+        );
+        $stmt->execute($networkIds);
+        $participants = [];
+        while ($row = $stmt->fetch()) {
+            $id = (int) $row['id'];
+            $displayName = trim((string) $row['display_name']);
+            $participants[$id] ??= [
+                'name' => $displayName !== '' ? $displayName : $row['username'],
+                'sector' => new SectorCoordinates((int) $row['sector_x'], (int) $row['sector_y'], (int) $row['sector_z']),
+                'networks' => [],
+            ];
+            $participants[$id]['networks'][(int) $row['scut_network_id']] = true;
+        }
+
+        return $participants;
+    }
+
     public function save(NeumannProbe $probe): void
     {
         $probe->updatedAt = gmdate('c');

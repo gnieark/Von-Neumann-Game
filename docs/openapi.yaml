@@ -2,7 +2,7 @@ openapi: 3.0.3
 # Internal SQL stock lifecycle/forgotten-Manny migration does not alter public stock representations.
 info:
   title: Von Neumann Game API
-  version: '160'
+  version: '161'
   description: >
     Authenticated endpoints are rate-limited per bearer token using a shared
     sliding window. Whenever the rate limiter is consulted and available,
@@ -390,7 +390,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiVersionResponse'
               example:
-                apiVersion: 160
+                apiVersion: 161
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
   /api/session:
@@ -3764,7 +3764,10 @@ paths:
         from the probe inventory. If the relay joins existing relay coverage,
         the resulting network keeps the name of the largest existing network,
         with oldest network as tie-breaker; otherwise networkName or "scut
-        network" is used.
+        network" is used. When activation merges two or more networks, each
+        player's default probe covered by any of them immediately before
+        activation receives one persistent `scut_network_merged` alert.
+        Creating or extending a single network sends no alert.
       parameters:
         - $ref: '#/components/parameters/MannyId'
       requestBody:
@@ -6039,7 +6042,10 @@ paths:
         from the probe inventory. If the relay joins existing relay coverage,
         the resulting network keeps the name of the largest existing network,
         with oldest network as tie-breaker; otherwise networkName or "scut
-        network" is used.
+        network" is used. When activation merges two or more networks, each
+        player's default probe covered by any of them immediately before
+        activation receives one persistent `scut_network_merged` alert.
+        Creating or extending a single network sends no alert.
       parameters:
         - $ref: '#/components/parameters/MannyId'
       requestBody:
@@ -8323,13 +8329,21 @@ components:
           type: integer
         type:
           type: string
-          enum: [storage_container_break, intelligent_life, sector_object_detected, manny_report, anomaly_detected, mind_snapshot_transferred, probe_destroyed, asteroid_trajectory, blueprint_shared, others_presence, others_weapon, others_harvest_traces]
+          enum: [storage_container_break, intelligent_life, sector_object_detected, manny_report, anomaly_detected, mind_snapshot_transferred, probe_destroyed, asteroid_trajectory, blueprint_shared, scut_network_merged, others_presence, others_weapon, others_harvest_traces]
         status:
           type: string
           enum: [unread, read]
         message:
           type: string
-          description: Public alert text. Sector coordinates in messages are expressed relative to the player reference frame and must not expose absolute sector coordinates.
+          description: >
+            Public alert text. Sector coordinates in messages are expressed relative to the player
+            reference frame and must not expose absolute sector coordinates.
+            A `scut_network_merged` alert (phase `scut_merge`) names the absorbed and surviving
+            networks, using network IDs to distinguish identical names. It lists only the public
+            names (display name or username) of other participating players whose default probes
+            previously shared no active network with the recipient's default probe. An empty list
+            is omitted. No contact probe identifiers, positions or activity are disclosed.
+            The alert sector is the recipient's own relative sector at activation.
         illustrationImageUrl:
           type: string
           format: uri
@@ -8338,7 +8352,7 @@ components:
           description: Absolute HTTP or HTTPS URL of the optional alert illustration. Null when the alert has no illustration.
         phase:
           type: string
-          enum: [acceleration_end, deceleration_start, arrival, detection, manny_report, instance_switch, probe_loss, ignition, blueprint_share, weapon, weapon_targeted, weapon_result, weapon_damage]
+          enum: [acceleration_end, deceleration_start, arrival, detection, manny_report, instance_switch, probe_loss, ignition, blueprint_share, scut_merge, weapon, weapon_targeted, weapon_result, weapon_damage]
           description: Missile and motorized-asteroid impact alerts use `weapon_result` for a launcher still present in the impact sector and `weapon_damage` for an impacted victim. `weapon_targeted` identifies either a probe selected as a missile target or the owner probe of a remotely targeted Manny reachable through the same SCUT network; other weapon detections use `weapon`.
         scheduledAt:
           type: string

@@ -8,6 +8,7 @@ use VonNeumannGame\Domain\NeumannProbe;
 use VonNeumannGame\Domain\ScutNetwork;
 use VonNeumannGame\Domain\ScutRelay;
 use VonNeumannGame\Repository\NeumannProbeRepository;
+use VonNeumannGame\Repository\ProbeDamageWarningRepository;
 use VonNeumannGame\Repository\ScutNetworkRepository;
 use VonNeumannGame\Repository\ScutRelayRepository;
 use VonNeumannGame\Sector\SectorCoordinates;
@@ -21,6 +22,7 @@ final class ScutNetworkService
         private readonly ScutRelayRepository $relays,
         private readonly ScutNetworkRepository $networks,
         private readonly NeumannProbeRepository $probes,
+        private readonly ProbeDamageWarningRepository $alerts,
         ?SectorGrid $grid = null,
     ) {
         $this->grid = $grid ?? new SectorGrid();
@@ -46,8 +48,17 @@ final class ScutNetworkService
 
     public function turnOnRelay(int $relayId, ?string $requestedNetworkName = null): ScutRelay
     {
-        $relay = $this->relays->findById($relayId)
-            ?? throw new MannyActionException(404, 'scut_relay_not_found', 'SCUT relay not found.');
+        return $this->relays->withActivationLock($relayId, function (?ScutRelay $relay) use ($requestedNetworkName): ScutRelay {
+            if ($relay === null) {
+                throw new MannyActionException(404, 'scut_relay_not_found', 'SCUT relay not found.');
+            }
+
+            return $this->activateRelay($relay, $requestedNetworkName);
+        });
+    }
+
+    private function activateRelay(ScutRelay $relay, ?string $requestedNetworkName): ScutRelay
+    {
         if ($relay->isOn()) {
             throw new MannyActionException(409, 'scut_relay_already_on', 'SCUT relay is already on.');
         }
@@ -75,10 +86,22 @@ final class ScutNetworkService
             return $this->relays->findById($relay->id) ?? $relay;
         }
 
-        $network = $this->mergeIntoDominantNetwork($candidateNetworkIds, $relay);
-        $relay->networkId = $network->id;
+        $networks = $this->networksByDominance($candidateNetworkIds);
+        $dominant = $networks[0] ?? throw new \RuntimeException('SCUT network merge target missing.');
+        $participants = count($networks) > 1 ? $this->probes->scutMergeParticipants($candidateNetworkIds) : [];
+        foreach (array_slice($networks, 1) as $absorbed) {
+            $this->relays->reassignNetwork($absorbed->id, $dominant->id);
+            $this->networks->delete($absorbed->id);
+        }
+
+        $relay->networkId = $dominant->id;
         $this->relays->save($relay);
-        $this->recalculateNetwork($network->id);
+        // Coverage lives in scut_covered_sectors. Only the oldest activation needs carrying over.
+        $dominant->createdAt = min($now, ...array_column($networks, 'createdAt'));
+        $this->networks->save($dominant);
+        if ($participants !== []) {
+            $this->notifyMerge($participants, $networks, $relay->id, $now);
+        }
 
         return $this->relays->findById($relay->id) ?? $relay;
     }
@@ -257,12 +280,13 @@ final class ScutNetworkService
     }
 
     /**
-     * @param array<int> $networkIds
+     * @param list<int> $networkIds
+     * @return list<ScutNetwork>
      */
-    private function mergeIntoDominantNetwork(array $networkIds, ScutRelay $newRelay): ScutNetwork
+    private function networksByDominance(array $networkIds): array
     {
         $relayCounts = [];
-        foreach ($this->relays->findByNetworkIds($networkIds) as $relay) {
+        foreach ($this->relays->findSummariesByNetworkIds($networkIds) as $relay) {
             if ($relay->networkId !== null) {
                 $relayCounts[$relay->networkId] = ($relayCounts[$relay->networkId] ?? 0) + 1;
             }
@@ -274,58 +298,40 @@ final class ScutNetworkService
             static fn(ScutNetwork $a, ScutNetwork $b): int => [-(int) ($relayCounts[$a->id] ?? 0), $a->createdAt, $a->id]
                 <=> [-(int) ($relayCounts[$b->id] ?? 0), $b->createdAt, $b->id],
         );
-        $dominant = $networks[0] ?? throw new \RuntimeException('SCUT network merge target missing.');
-
-        foreach ($networks as $network) {
-            if ($network->id === $dominant->id) {
-                continue;
-            }
-            $this->relays->reassignNetwork($network->id, $dominant->id);
-            $this->networks->delete($network->id);
-        }
-
-        $newRelay->networkId = $dominant->id;
-
-        return $dominant;
-    }
-
-    private function recalculateNetwork(int $networkId): void
-    {
-        $network = $this->networks->findById($networkId);
-        if ($network === null) {
-            return;
-        }
-
-        $covered = [];
-        $oldestActivation = null;
-        foreach ($this->relays->findByNetworkId($networkId) as $relay) {
-            foreach ($relay->coveredSectors as $sector) {
-                if (is_array($sector)) {
-                    $covered[$this->sectorKeyFromArray($sector)] = [
-                        'x' => (int) ($sector['x'] ?? 0),
-                        'y' => (int) ($sector['y'] ?? 0),
-                        'z' => (int) ($sector['z'] ?? 0),
-                    ];
-                }
-            }
-            if ($relay->activatedAt !== null && ($oldestActivation === null || $relay->activatedAt < $oldestActivation)) {
-                $oldestActivation = $relay->activatedAt;
-            }
-        }
-
-        ksort($covered);
-        $network->coveredSectors = array_values($covered);
-        if ($oldestActivation !== null) {
-            $network->createdAt = $oldestActivation;
-        }
-        $this->networks->save($network);
+        return $networks;
     }
 
     /**
-     * @param array<string, mixed> $sector
+     * @param array<int, array{name:string, sector:SectorCoordinates, networks:array<int,true>}> $participants
+     * @param non-empty-list<ScutNetwork> $networks
      */
-    private function sectorKeyFromArray(array $sector): string
+    private function notifyMerge(array $participants, array $networks, int $relayId, string $now): void
     {
-        return (int) ($sector['x'] ?? 0) . ':' . (int) ($sector['y'] ?? 0) . ':' . (int) ($sector['z'] ?? 0);
+        $counts = array_count_values(array_column($networks, 'name'));
+        $labels = array_map(
+            static fn(ScutNetwork $network): string => $counts[$network->name] > 1
+                ? $network->name . ' #' . $network->id
+                : $network->name,
+            $networks,
+        );
+        $dominant = array_shift($labels);
+
+        // Identical memberships share a contact list. The query orders memberships by network id.
+        $groups = [];
+        foreach ($participants as $probeId => $member) {
+            $key = implode(',', array_keys($member['networks']));
+            $groups[$key]['networks'] = $member['networks'];
+            $groups[$key]['recipients'][$probeId] = $member['sector'];
+        }
+        foreach ($groups as $group) {
+            $contacts = [];
+            foreach ($participants as $other) {
+                if (array_intersect_key($group['networks'], $other['networks']) === []) {
+                    $contacts[] = $other['name'];
+                }
+            }
+            sort($contacts, SORT_NATURAL | SORT_FLAG_CASE);
+            $this->alerts->createScutMergeAlerts($group['recipients'], $relayId, $dominant, $labels, $contacts, $now);
+        }
     }
 }

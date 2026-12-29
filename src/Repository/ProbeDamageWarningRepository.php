@@ -348,6 +348,29 @@ final class ProbeDamageWarningRepository
         return $this->findById((int) $this->pdo->lastInsertId()) ?? throw new \RuntimeException('Asteroid impact alert creation failed.');
     }
 
+    /**
+     * Store the public names at activation time for rendering in the reader's language.
+     * @param array<int, SectorCoordinates> $recipients keyed by default probe id
+     * @param list<string> $absorbed
+     * @param list<string> $contacts
+     */
+    public function createScutMergeAlerts(array $recipients, int $relayId, string $dominant, array $absorbed, array $contacts, string $now): void
+    {
+        $message = json_encode(compact('dominant', 'absorbed', 'contacts'), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $stmt = $this->pdo->prepare(
+            "INSERT INTO probe_damage_warnings
+             (probe_id, type, status, phase, scheduled_at, sector_x, sector_y, sector_z, container_id, container_label,
+              object_id, risk_percent, additional_container_count, message, created_at, updated_at)
+             VALUES (?, ?, ?, 'scut_merge', ?, ?, ?, ?, '', '', ?, 0, 0, ?, ?, ?)"
+        );
+        foreach ($recipients as $probeId => $sector) {
+            $stmt->execute([
+                $probeId, ProbeDamageWarning::TYPE_SCUT_NETWORK_MERGED, ProbeDamageWarning::STATUS_UNREAD,
+                $now, $sector->getX(), $sector->getY(), $sector->getZ(), (string) $relayId, $message, $now, $now,
+            ]);
+        }
+    }
+
     public function createBlueprintSharedAlert(
         int $probeId,
         SectorCoordinates $sector,

@@ -25,6 +25,7 @@ use VonNeumannGame\Forum\ForumRepository;
 use VonNeumannGame\Http\Controller\ForumApiController;
 use VonNeumannGame\Http\Controller\ProbeManniesApiController;
 use VonNeumannGame\Http\Controller\ProbeManniesApiPresenter;
+use VonNeumannGame\I18n\Translator;
 use VonNeumannGame\Repository\NeumannProbeRepository;
 use VonNeumannGame\Repository\OthersRepository;
 use VonNeumannGame\Repository\PlayerRepository;
@@ -59,7 +60,7 @@ use VonNeumannGame\Sector\SectorGrid;
 final class ApiKernel
 {
     /** Bump when the public API contract changes. */
-    public const API_VERSION = 160;
+    public const API_VERSION = 161;
     private ?ApiRouter $router = null;
     private ?ForumApiController $forumController = null;
     private ?ProbeManniesApiController $probeManniesController = null;
@@ -3716,6 +3717,12 @@ final class ApiKernel
                 'probeId' => ctype_digit($warning->objectId) ? (int) $warning->objectId : null,
                 'reason' => $warning->containerId !== '' ? $warning->containerId : null,
             ];
+        }
+
+        if ($warning->type === ProbeDamageWarning::TYPE_SCUT_NETWORK_MERGED) {
+            $alert['message'] = (new Translator($this->language))->scutMergeMessage(
+                json_decode($warning->message, true, flags: JSON_THROW_ON_ERROR),
+            );
         }
 
         if ($warning->type === ProbeDamageWarning::TYPE_BLUEPRINT_SHARED) {

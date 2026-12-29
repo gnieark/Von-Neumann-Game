@@ -10,7 +10,7 @@ Le paquet 0.6.0 gère les interventions temporaires du [Reliquaire](../../docs/r
 L'application FastAPI/Uvicorn reçoit les ordres ; le superviseur reste un processus
 indépendant. Redémarrer l'API ne redémarre pas les flottes. Le contrat dédié est
 [`docs/openapi-others-control.yaml`](../../docs/openapi-others-control.yaml), version
-publique commune **160**, avec préfixe de protocole `/v1`.
+publique commune **161**, avec préfixe de protocole `/v1`.
 
 Copiez `api.example.toml` et fournissez un `token_file` distinct de la clé Others et
 de la clé Fernet. Ce fichier doit appartenir au compte de service, être en `0600`

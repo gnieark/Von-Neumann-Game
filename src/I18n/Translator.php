@@ -315,6 +315,10 @@ EN ATTENTE D\'UN OPÉRATEUR',
             'tabMessages' => 'Messagerie',
             'tabAlerts' => 'Alertes',
             'scutNetwork' => 'Réseau SCUT',
+            'scutMergeOne' => 'Le réseau SCUT {absorbed} a été intégré au réseau {dominant}.',
+            'scutMergeMany' => 'Les réseaux SCUT {absorbed} ont été intégrés au réseau {dominant}.',
+            'scutMergeContact' => 'Nouveau contact SCUT',
+            'scutMergeContacts' => 'Nouveaux contacts SCUT ({count})',
             'scutNetworkProbes' => 'Sondes dans le réseau',
             'scutNetworkRelays' => 'Relais du réseau',
             'scutRelayCount' => 'Relais',
@@ -1377,6 +1381,10 @@ WAITING FOR AN OPERATOR',
             'tabMessages' => 'Messaging',
             'tabAlerts' => 'Alerts',
             'scutNetwork' => 'SCUT network',
+            'scutMergeOne' => 'SCUT network {absorbed} has been merged into {dominant}.',
+            'scutMergeMany' => 'SCUT networks {absorbed} have been merged into {dominant}.',
+            'scutMergeContact' => 'New SCUT contact',
+            'scutMergeContacts' => 'New SCUT contacts ({count})',
             'scutNetworkProbes' => 'Probes in the network',
             'scutNetworkRelays' => 'Network relays',
             'scutRelayCount' => 'Relays',
@@ -2161,6 +2169,22 @@ WAITING FOR AN OPERATOR',
         return self::MESSAGES[$this->language][$key]
             ?? self::MESSAGES[self::DEFAULT_LANGUAGE][$key]
             ?? $key;
+    }
+
+    /** @param array{dominant:string, absorbed:list<string>, contacts:list<string>} $merge */
+    public function scutMergeMessage(array $merge): string
+    {
+        $message = strtr($this->get(count($merge['absorbed']) === 1 ? 'scutMergeOne' : 'scutMergeMany'), [
+            '{absorbed}' => implode(', ', $merge['absorbed']),
+            '{dominant}' => $merge['dominant'],
+        ]);
+        $count = count($merge['contacts']);
+        if ($count === 0) {
+            return $message;
+        }
+        $heading = $this->get($count === 1 ? 'scutMergeContact' : 'scutMergeContacts');
+
+        return $message . "\n\n" . strtr($heading, ['{count}' => (string) $count]) . "\n" . implode(', ', $merge['contacts']);
     }
 
     public function allEscaped(): array
