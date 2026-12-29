@@ -1304,6 +1304,11 @@ final class SchemaInitializer
         ];
     }
 
+    public function sectorEffectPayloadColumn(): string
+    {
+        return $this->driver === 'mysql' ? 'LONGTEXT NOT NULL' : 'TEXT NOT NULL';
+    }
+
     /** Canonical storage schema, also used by the explicit migration. */
     public function sectorStorageStatements(): array
     {
@@ -1398,7 +1403,7 @@ final class SchemaInitializer
                 id $id, operation_id $text NOT NULL UNIQUE,
                 sector_x INTEGER NOT NULL, sector_y INTEGER NOT NULL, sector_z INTEGER NOT NULL,
                 effect_type $text NOT NULL CHECK(effect_type IN ('add_object','consume_object','patch_objects','create_sector')),
-                object_id $text NOT NULL, payload_json TEXT NOT NULL,
+                object_id $text NOT NULL, payload_json {$this->sectorEffectPayloadColumn()},
                 status $text NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
                 last_error TEXT NULL, created_at $text NOT NULL, updated_at $text NOT NULL
             )",

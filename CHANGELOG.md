@@ -2,6 +2,12 @@
 
 Toutes les modifications notables de Von Neumann Game seront documentées ici, avec une attention particulière aux changements qui peuvent impacter les frontends et les intégrations API.
 
+## 2026-12-29
+
+### Fixed
+
+- Les captures d’astéroïdes dans les systèmes très peuplés pouvaient échouer dès que la description du système avant et après capture dépassait 65 535 octets. Sur MySQL et MariaDB, `sector_effects.payload_json` passe en `LONGTEXT`. Pour les bases existantes, exécuter `php scripts/one-shot-scripts/migrate-sector-effect-payload.php --apply`. L’option `--requeue-events=ID,ID,...` permet de reprendre les traversées bloquées par cette erreur en conservant leurs échéances. Sans `--apply`, le script simule les opérations.
+
 ## 2026-12-28
 
 ### Added

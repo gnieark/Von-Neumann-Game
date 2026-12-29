@@ -10,9 +10,12 @@ use VonNeumannGame\Domain\MineableResourceAmounts;
 use VonNeumannGame\Sector\Asteroid;
 use VonNeumannGame\Sector\BlackHole;
 use VonNeumannGame\Sector\DeterministicRandom;
+use VonNeumannGame\Sector\OrbitDescriptor;
+use VonNeumannGame\Sector\OrbitingBody;
 use VonNeumannGame\Sector\Planet;
 use VonNeumannGame\Sector\SectorContent;
 use VonNeumannGame\Sector\SectorCoordinates;
+use VonNeumannGame\Sector\SolarSystem;
 use VonNeumannGame\Sector\Star;
 use VonNeumannGame\Service\AsteroidTrajectory\ImpactDamageResolver;
 
@@ -109,13 +112,20 @@ require_once __DIR__ . '/OthersTestFixture.php';
         // Launch, delayed origin publication, capture into each supported body and absorption.
         $player = $players->createPlayer('lifecycle-player', null);
         $probe = $probes->createForPlayer($player->id, 'Lifecycle probe');
-        foreach (['star', 'planet', 'hole', 'empty'] as $index => $kind) {
+        $mysqlSchema = implode("\n", (new SchemaInitializer('mysql'))->sectorStorageStatements());
+        $test->assert(str_contains($mysqlSchema, 'payload_json LONGTEXT NOT NULL'), 'MySQL sector effects support changes larger than 64 KiB');
+        foreach (['star', 'planet', 'hole', 'empty', 'large-system'] as $index => $kind) {
             $origin = new SectorCoordinates(820 + 4 * $index, 800, 0);
             $destination = $origin->add(1, 1, 0);
             $a = $rock('transit-' . $kind)->withDeuteriumEngine('transit-' . $kind);
             $seed($origin, [$a]);
             $body = match ($kind) {
                 'star' => new Star('capture-star', 'Star', 'G', 1, 5000, 1, 1),
+                'large-system' => new SolarSystem('crowded', 'Crowded', new Star('primary', 'Star', 'G', 1, 5000, 1, 1), null,
+                    array_map(static fn(int $i) => new OrbitingBody(
+                        new Planet("small-$i", 'Small', 'rocky', 0.1, 0.1, false, 0, ['metals']),
+                        new OrbitDescriptor($i, 0, 0),
+                    ), range(1, 120)), 1, 120),
                 'planet' => new Planet('capture-planet', 'Planet', 'rocky', 4, 1, false, 0, ['metals']),
                 'hole' => new BlackHole('capture-hole', 'Hole', 10, 0.1, false, 1),
                 default => null,
@@ -139,6 +149,13 @@ require_once __DIR__ . '/OthersTestFixture.php';
             } else {
                 $captured = $sectors->getOrCreateSector($destination)->findObjectById($a->getId());
                 $test->assert($captured instanceof Asteroid, 'capture publishes an asteroid with the same identity: ' . $kind);
+                if ($kind === 'large-system') {
+                    $size = $db->prepare("SELECT MAX(length(payload_json)) FROM sector_effects
+                        WHERE effect_type='patch_objects' AND sector_x=? AND sector_y=? AND sector_z=?");
+                    $size->execute(array_values($destination->toArray()));
+                    $test->assert($size->fetchColumn() > 65535, 'capture persists both system snapshots beyond the MySQL TEXT limit');
+                    $test->assertCount(121, $files->load($destination)->findObjectById('crowded')->getOrbitalBodies(), 'capture preserves existing orbits');
+                }
                 $test->assertEquals(10.1234, $captured->getResourceAmounts()['metals'], 'capture hydrates the live SQL stock: ' . $kind);
                 $test->assertEquals(null, $tx->run(fn() => $sectors->lockMineableForMining($origin, $a->getId())), 'captured trajectory still rejects the unpublished old origin: ' . $kind);
                 if ($kind === 'hole') {
