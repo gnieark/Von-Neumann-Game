@@ -2,6 +2,13 @@
 
 Toutes les modifications notables de Von Neumann Game seront documentées ici, avec une attention particulière aux changements qui peuvent impacter les frontends et les intégrations API.
 
+## 2026-12-30
+
+### Changed
+
+- `scripts/purge-scheduled-events.php` conserve les événements terminés ou annulés pendant 5 jours (`--retention-days`), les échecs pendant 30 jours (`--failed-retention-days`) et les effets de secteur appliqués pendant 30 jours à compter de leur application (`--sector-effects-retention-days`). Les tâches encore référencées par un Manny et les publications en attente restent protégées.
+- Après ce délai, la purge supprime les effets de secteur expirés par lots. Elle vide uniquement le JSON des créations de secteurs pour conserver la preuve de publication, et garde les descriptions de création des objets miniers nécessaires en cas de rejeu. Les instantanés ainsi purgés ne sont plus disponibles pour une restauration. Utilisez `--dry-run` pour prévisualiser séparément les suppressions et les compactages.
+
 ## 2026-12-29
 
 ### Added
