@@ -23,7 +23,7 @@ function page() {
         getElementById: id => nodes.get(id),
     };
     runInNewContext(source.slice(0, end) + '\nwindow.page = {state, renderMessages, replyToExpectedAnswers, loadDeliveries, abandonDelivery};' + source.slice(end), {window, document, URLSearchParams});
-    const form = {id: 7, body: 'Question', expectedAnswers: [
+    const form = {id: 7, body: 'Question', recipient: {type: 'probe', id: 42, probeId: 42}, expectedAnswers: [
         {value: 'accept', label: '<Oui>'}, {value: 'later', label: 'Plus tard'},
     ]};
     window.page.state.currentProbeId = '42';
@@ -39,6 +39,29 @@ test('only received messages render choices, safely escaped', () => {
     p.state.currentMessageFolder = 'sent';
     p.state.sentMessages = [p.form];
     p.renderMessages();
+    assert.doesNotMatch(p.nodes.get('messages-list').innerHTML, /data-message-answer-id/);
+});
+
+test('default inbox replies to a planet using the recipient probe before sector data arrives', async () => {
+    const p = page();
+    p.window.VNG.probeApiPath = path => '/api/probe' + path;
+    p.state.currentProbeId = null;
+    p.form.sender = {type: 'planet', name: 'Asteria'};
+    p.nodes.set('active-deliveries', {});
+    const answered = {...p.form, expectedAnswers: []};
+    p.window.VNG.apiJson = async (path, options) => {
+        p.calls.push({path, ...options});
+        if (options.method === 'POST') {
+            p.state.currentProbeId = '42';
+            return {sourceMessage: answered};
+        }
+        return path === '/api/probe/missions' ? {missions: []} : {messages: [answered]};
+    };
+    await p.replyToExpectedAnswers('7', 'accept');
+    assert.equal(p.calls[0].path, '/api/probe/42/messages/7/reply-to-expected-answers');
+    assert.deepEqual(JSON.parse(p.calls[0].body), {answer: 'accept'});
+    assert.ok(p.calls.some(call => call.path === '/api/probe/missions'));
+    assert.ok(p.calls.some(call => call.path.startsWith('/api/probe/messages?')));
     assert.doesNotMatch(p.nodes.get('messages-list').innerHTML, /data-message-answer-id/);
 });
 

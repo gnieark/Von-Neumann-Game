@@ -6,6 +6,7 @@ Toutes les modifications notables de Von Neumann Game seront documentées ici, a
 
 ### Fixed
 
+- Dans la messagerie de la sonde par défaut, les boutons de réponse utilisent désormais l’identifiant de la sonde destinataire. Vous pouvez répondre à Asteria dès l’affichage du message, même si le secteur est encore en cours de chargement.
 - L’observation d’un secteur recherche séparément les sondes présentes et celles en route vers ce secteur. La requête utilise les index existants pour éviter de parcourir l’historique des déplacements à chaque observation. Aucune migration nécessaire.
 
 ## 2026-12-30

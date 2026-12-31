@@ -357,8 +357,15 @@
         if (!messageId || pendingAnswers.has(String(messageId))) {
             return;
         }
-        const probeId = state.currentProbeId;
-        const path = window.VNG.probeApiPath("/messages/" + encodeURIComponent(messageId) + "/reply-to-expected-answers");
+        // Replies require an explicit probe even when the default inbox loads before the sector.
+        const source = state.receivedMessages.find(message => String(message.id) === String(messageId));
+        const probeId = source?.recipient?.probeId;
+        if (!probeId) {
+            setText("message-status", tr("requestDenied", "Request denied"));
+            return;
+        }
+        const path = "/api/probe/" + encodeURIComponent(probeId)
+            + "/messages/" + encodeURIComponent(messageId) + "/reply-to-expected-answers";
         pendingAnswers.add(String(messageId));
         renderMessages();
         setText("message-status", tr("orderSent", "Order transmitted..."));
@@ -367,7 +374,7 @@
                 "method": "POST",
                 "body": JSON.stringify({answer}),
             });
-            if (state.currentProbeId !== probeId) {
+            if (state.currentProbeId && state.currentProbeId !== String(probeId)) {
                 return;
             }
             state.receivedMessages = state.receivedMessages.map((message) => (
