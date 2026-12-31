@@ -160,14 +160,22 @@ final class NeumannProbeRepository
      */
     public function findObservableCandidatesBySector(SectorCoordinates $sector): array
     {
+        // Match the generated column on MySQL and the partial index predicate on SQLite.
+        $activeMovement = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
+            ? 'active_probe_id IS NOT NULL'
+            : "status IN ('preparing', 'accelerating', 'cruising', 'decelerating')";
+
         $stmt = $this->pdo->prepare(
-            "SELECT DISTINCT p.*
+            "SELECT p.*
              FROM neumann_probes p
-             LEFT JOIN probe_movements m
-               ON m.probe_id = p.id
-              AND m.status IN ('preparing', 'accelerating', 'cruising', 'decelerating')
-             WHERE (p.sector_x = :current_x AND p.sector_y = :current_y AND p.sector_z = :current_z)
-                OR (m.target_x = :target_x AND m.target_y = :target_y AND m.target_z = :target_z)
+             JOIN (
+                 SELECT id FROM neumann_probes
+                 WHERE sector_x = :current_x AND sector_y = :current_y AND sector_z = :current_z
+                 UNION
+                 SELECT probe_id FROM probe_movements
+                 WHERE $activeMovement
+                   AND target_x = :target_x AND target_y = :target_y AND target_z = :target_z
+             ) candidates ON candidates.id = p.id
              ORDER BY p.id ASC"
         );
         $stmt->execute([

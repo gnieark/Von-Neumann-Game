@@ -1684,12 +1684,34 @@ $movementConstraintMovements = new ProbeMovementRepository($movementConstraintPd
 $movementConstraintPlayer = $movementConstraintPlayers->createPlayer('movement-constraint', 'Movement Constraint', null, new SectorCoordinates(0, 0, 0));
 $movementConstraintProbe = $movementConstraintProbes->createForPlayer($movementConstraintPlayer->id, 'Constraint Probe', $movementConstraintPlayer->homeSector);
 $movementConstraintTimeline = (new MovementDurationCalculator())->timeline(new DateTimeImmutable('now', new DateTimeZone('UTC')), 1);
-$movementConstraintMovements->create($movementConstraintProbe->id, new SectorCoordinates(0, 0, 0), new SectorCoordinates(2, 0, 0), 1, $movementConstraintTimeline, 1.0);
+$candidateMovement = $movementConstraintMovements->create($movementConstraintProbe->id, new SectorCoordinates(0, 0, 0), new SectorCoordinates(2, 0, 0), 1, $movementConstraintTimeline, 1.0);
 $test->assertThrows(
     fn() => $movementConstraintMovements->create($movementConstraintProbe->id, new SectorCoordinates(0, 0, 0), new SectorCoordinates(0, 2, 0), 1, $movementConstraintTimeline, 1.0),
     'database rejects a second active movement for the same probe'
 );
 
+$residentProbe = $movementConstraintProbes->createForPlayer($movementConstraintPlayer->id, 'Resident probe', $candidateMovement->target);
+$candidateIds = static fn(SectorCoordinates $sector): array =>
+    array_column($movementConstraintProbes->findObservableCandidatesBySector($sector), 'id');
+$test->assertEquals([$movementConstraintProbe->id], $candidateIds($candidateMovement->origin), 'departing probe remains a candidate at its persisted location');
+foreach (['preparing', 'accelerating', 'cruising', 'decelerating'] as $phase) {
+    $candidateMovement->status = $phase;
+    $movementConstraintMovements->save($candidateMovement);
+    $test->assertEquals(
+        [$movementConstraintProbe->id, $residentProbe->id],
+        $candidateIds($candidateMovement->target),
+        "destination candidates include the $phase probe and resident in id order",
+    );
+}
+$test->assertEquals([], $candidateIds(new SectorCoordinates(2, 1, 1)), 'unrelated sectors have no candidates');
+$movementConstraintProbe->currentSector = $candidateMovement->target;
+$movementConstraintProbes->save($movementConstraintProbe);
+$test->assertEquals([$movementConstraintProbe->id, $residentProbe->id], $candidateIds($candidateMovement->target), 'a probe matching both locations appears only once');
+$candidateMovement->status = 'arrived';
+$movementConstraintMovements->save($candidateMovement);
+$movementConstraintProbe->currentSector = $candidateMovement->origin;
+$movementConstraintProbes->save($movementConstraintProbe);
+$test->assertEquals([$residentProbe->id], $candidateIds($candidateMovement->target), 'past arrivals do not make a probe observable after it leaves');
 
 $statsRankingDbPath = $tmp . DIRECTORY_SEPARATOR . 'stats-ranking.sqlite';
 $statsRankingFactory = new DatabaseConnectionFactory(new DatabaseConfig('sqlite', $statsRankingDbPath), $root);

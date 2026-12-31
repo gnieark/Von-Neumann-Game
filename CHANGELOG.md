@@ -2,6 +2,12 @@
 
 Toutes les modifications notables de Von Neumann Game seront documentées ici, avec une attention particulière aux changements qui peuvent impacter les frontends et les intégrations API.
 
+## 2026-12-31
+
+### Fixed
+
+- L’observation d’un secteur recherche séparément les sondes présentes et celles en route vers ce secteur. La requête utilise les index existants pour éviter de parcourir l’historique des déplacements à chaque observation. Aucune migration nécessaire.
+
 ## 2026-12-30
 
 ### Changed
