@@ -288,6 +288,19 @@ final class NeumannProbeRepository
         return $participants;
     }
 
+    public function rename(int $probeId, string $name): void
+    {
+        $this->pdo->prepare('UPDATE neumann_probes SET name = ?, updated_at = ? WHERE id = ?')
+            ->execute([$name, gmdate('c'), $probeId]);
+    }
+
+    public function setSuspendLogbookSharingOnContactLoss(int $probeId, bool $enabled): void
+    {
+        $this->pdo->prepare('UPDATE neumann_probes SET suspend_logbook_sharing_on_contact_loss = ?, updated_at = ? WHERE id = ?')
+            ->execute([(int) $enabled, gmdate('c'), $probeId]);
+    }
+
+    // Sharing preferences are written separately, never from a movement snapshot.
     public function save(NeumannProbe $probe): void
     {
         $probe->updatedAt = gmdate('c');
@@ -506,6 +519,7 @@ final class NeumannProbeRepository
             (string) $row['updated_at'],
             (int) ($row['exclude_from_stats'] ?? 0) === 1,
             (string) ($row['model'] ?? ProbeModel::GENERIC),
+            (bool) $row['suspend_logbook_sharing_on_contact_loss'],
         );
     }
 

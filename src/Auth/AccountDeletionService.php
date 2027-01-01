@@ -109,6 +109,7 @@ final class AccountDeletionService
             'storageContainers' => 0,
             'storageContainerResources' => 0,
             'probeMovements' => 0,
+            'probeLogbookPages' => 0,
             'probeMessagesSent' => 0,
             'probeMessagesReceived' => 0,
             'probeDamageWarnings' => 0,
@@ -136,6 +137,7 @@ final class AccountDeletionService
                 ['probe_id' => $probeId],
             );
             $stats['probeMovements'] += $this->count('SELECT COUNT(*) FROM probe_movements WHERE probe_id = :probe_id', ['probe_id' => $probeId]);
+            $stats['probeLogbookPages'] += $this->count('SELECT COUNT(*) FROM probe_logbook_pages WHERE probe_id = :probe_id', ['probe_id' => $probeId]);
             $stats['probeMessagesSent'] += $this->count('SELECT COUNT(*) FROM probe_messages WHERE sender_probe_id = :probe_id', ['probe_id' => $probeId]);
             $stats['probeMessagesReceived'] += $this->count('SELECT COUNT(*) FROM probe_messages WHERE recipient_probe_id = :probe_id', ['probe_id' => $probeId]);
             $stats['probeDamageWarnings'] += $this->count('SELECT COUNT(*) FROM probe_damage_warnings WHERE probe_id = :probe_id', ['probe_id' => $probeId]);
@@ -216,6 +218,7 @@ final class AccountDeletionService
         );
         $this->execute('DELETE FROM probe_damage_warnings WHERE probe_id = :probe_id', ['probe_id' => $probeId]);
         $this->execute('DELETE FROM probe_movements WHERE probe_id = :probe_id', ['probe_id' => $probeId]);
+        $this->execute('DELETE FROM probe_logbook_pages WHERE probe_id = :probe_id', ['probe_id' => $probeId]);
         $this->execute(
             'DELETE FROM mannies WHERE probe_id = :probe_id',
             ['probe_id' => $probeId],

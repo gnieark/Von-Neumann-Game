@@ -1,0 +1,9 @@
+{
+  "host": "smtp.example.org",
+  "port": 587,
+  "encryption": "starttls",
+  "username": "notifications@example.org",
+  "password": "",
+  "fromAddress": "notifications@example.org",
+  "moderationRecipient": "moderation@example.org"
+}

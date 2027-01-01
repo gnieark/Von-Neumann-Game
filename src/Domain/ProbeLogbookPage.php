@@ -4,15 +4,18 @@ declare(strict_types=1);
 
 namespace VonNeumannGame\Domain;
 
-final class ProbeLogbookPage
+final readonly class ProbeLogbookPage extends ProbeLogbookPageSummary
 {
     public function __construct(
-        public readonly int $id,
-        public readonly int $probeId,
-        public string $title,
+        int $id,
+        int $probeId,
+        string $title,
+        int $sortOrder,
+        string $createdAt,
+        string $updatedAt,
+        bool $public,
         public string $content,
-        public int $sortOrder,
-        public readonly string $createdAt,
-        public string $updatedAt,
-    ) {}
+    ) {
+        parent::__construct($id, $probeId, $title, $sortOrder, $createdAt, $updatedAt, $public);
+    }
 }

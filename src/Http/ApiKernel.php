@@ -14,6 +14,7 @@ use VonNeumannGame\Domain\ProbeDamageWarning;
 use VonNeumannGame\Domain\ProbeImprovementCatalog;
 use VonNeumannGame\Domain\ProbeInventory;
 use VonNeumannGame\Domain\ProbeLogbookPage;
+use VonNeumannGame\Domain\ProbeLogbookPageSummary;
 use VonNeumannGame\Domain\ProbeMessage;
 use VonNeumannGame\Domain\ProbeModel;
 use VonNeumannGame\Domain\ProbeMovement;
@@ -1352,9 +1353,7 @@ final class ApiKernel
             }
 
             $this->probes->withProbeLock($targetProbe->id, function () use ($targetProbe, $data): void {
-                $current = $this->probes->findById($targetProbe->id) ?? throw new \RuntimeException('Probe disappeared.');
-                $current->name = $data['name'];
-                $this->probes->save($current);
+                $this->probes->rename($targetProbe->id, $data['name']);
             });
             $modified = true;
         }
@@ -2044,7 +2043,7 @@ final class ApiKernel
         $total = $this->logbookRepository()->countByProbe($probe->id);
 
         return new ApiResponse(200, [
-            'pages' => array_map(fn(ProbeLogbookPage $page): array => $this->probeLogbookPageArray($page, includeContent: false), $pages),
+            'pages' => array_map($this->probeLogbookPageArray(...), $pages),
             'pagination' => [
                 'limit' => $limit,
                 'offset' => $offset,
@@ -3492,7 +3491,7 @@ final class ApiKernel
     /**
      * @return array<string, mixed>
      */
-    private function probeLogbookPageArray(ProbeLogbookPage $page, bool $includeContent = true): array
+    private function probeLogbookPageArray(ProbeLogbookPageSummary $page): array
     {
         $payload = [
             'id' => $page->id,
@@ -3503,7 +3502,7 @@ final class ApiKernel
             'updatedAt' => $page->updatedAt,
         ];
 
-        if ($includeContent) {
+        if ($page instanceof ProbeLogbookPage) {
             $payload['content'] = $page->content;
         }
 

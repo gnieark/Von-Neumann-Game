@@ -4543,6 +4543,7 @@ $test->assertEquals(10, count($defaultLogbookList->body['pages'] ?? []), 'logboo
 $test->assertEquals(12, $defaultLogbookList->body['pagination']['total'] ?? null, 'logbook page list exposes total count');
 $test->assertEquals(true, $defaultLogbookList->body['pagination']['hasMore'] ?? null, 'logbook page list exposes hasMore for default limit');
 $test->assert(!array_key_exists('content', $defaultLogbookList->body['pages'][0] ?? []), 'logbook page list omits full content');
+$test->assert(!array_key_exists('public', $defaultLogbookList->body['pages'][0] ?? []), 'logbook summaries keep sharing metadata internal');
 $expandedLogbookList = $kernel->handle('GET', '/api/probe/' . $sameSectorProbe->id . '/logbook-pages?limit=12&offset=0', $multiProbeHeaders);
 $test->assertEquals(200, $expandedLogbookList->status, 'GET /api/probe/{probeId}/logbook-pages accepts a larger limit');
 $test->assertEquals(12, count($expandedLogbookList->body['pages'] ?? []), 'larger logbook page limit returns more than the default');
@@ -4550,6 +4551,7 @@ $logbookPageId = $createdLogbookIds[0] ?? 0;
 $logbookDetail = $kernel->handle('GET', '/api/probe/' . $sameSectorProbe->id . '/logbook-pages/' . $logbookPageId, $multiProbeHeaders);
 $test->assertEquals(200, $logbookDetail->status, 'GET /api/probe/{probeId}/logbook-pages/{logbookPageId} returns a logbook page');
 $test->assertEquals('Content for log entry 1', $logbookDetail->body['page']['content'] ?? null, 'logbook page detail includes content');
+$test->assert(!array_key_exists('public', $logbookDetail->body['page'] ?? []), 'logbook details keep sharing metadata internal');
 $updatedLogbook = $kernel->handle('PATCH', '/api/probe/' . $sameSectorProbe->id . '/logbook-page/' . $logbookPageId, $multiProbeHeaders, json_encode([
     'title' => 'Renamed log entry',
     'content' => 'Updated log content',

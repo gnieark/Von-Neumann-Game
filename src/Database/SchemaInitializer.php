@@ -8,6 +8,9 @@ use PDO;
 
 final class SchemaInitializer
 {
+    public const LOGBOOK_PUBLIC_INDEX = 'idx_probe_logbook_pages_public_order';
+    public const LOGBOOK_PUBLIC_ORDER = ['probe_id', 'public', 'sort_order', 'created_at', 'id'];
+
     public function __construct(
         private readonly string $driver,
     ) {}
@@ -144,6 +147,21 @@ final class SchemaInitializer
         return "TEXT NOT NULL DEFAULT '[]'";
     }
 
+    public function logbookSharingColumns(): array
+    {
+        $type = $this->driver === 'mysql' ? 'BOOLEAN' : 'INTEGER';
+        return [
+            'probe_logbook_pages' => ['public' => "$type NOT NULL DEFAULT 0"],
+            'neumann_probes' => ['suspend_logbook_sharing_on_contact_loss' => "$type NOT NULL DEFAULT 1"],
+        ];
+    }
+
+    public function logbookPublicIndexStatement(): string
+    {
+        return 'CREATE INDEX IF NOT EXISTS ' . self::LOGBOOK_PUBLIC_INDEX
+            . ' ON probe_logbook_pages(' . implode(', ', self::LOGBOOK_PUBLIC_ORDER) . ')';
+    }
+
     private function statements(): array
     {
         $id = $this->driver === 'mysql' ? 'INT AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
@@ -163,6 +181,7 @@ final class SchemaInitializer
             : '';
 
         $expectedAnswersColumn = $this->messageExpectedAnswersColumn();
+        $sharing = $this->logbookSharingColumns();
         $statements = [
             "CREATE TABLE IF NOT EXISTS players (
                 id $id,
@@ -219,6 +238,7 @@ final class SchemaInitializer
                 created_at $text NOT NULL,
                 updated_at $text NOT NULL,
                 exclude_from_stats $boolean,
+                suspend_logbook_sharing_on_contact_loss {$sharing['neumann_probes']['suspend_logbook_sharing_on_contact_loss']},
                 FOREIGN KEY(player_id) REFERENCES players(id)
             )",
             "CREATE INDEX IF NOT EXISTS idx_neumann_probes_player_id ON neumann_probes(player_id)",
@@ -481,9 +501,11 @@ final class SchemaInitializer
                 sort_order INTEGER NOT NULL,
                 created_at $text NOT NULL,
                 updated_at $text NOT NULL,
+                public {$sharing['probe_logbook_pages']['public']},
                 FOREIGN KEY(probe_id) REFERENCES neumann_probes(id)
             )",
             "CREATE INDEX IF NOT EXISTS idx_probe_logbook_pages_probe_order ON probe_logbook_pages(probe_id, sort_order, id)",
+            $this->logbookPublicIndexStatement(),
             "CREATE TABLE IF NOT EXISTS probe_missions (
                 id $id,
                 uid $text NOT NULL UNIQUE,

@@ -27,6 +27,7 @@ final class NeumannProbe
         public string $updatedAt,
         public bool $excludeFromStats,
         public readonly string $model = ProbeModel::GENERIC,
+        public readonly bool $suspendLogbookSharingOnContactLoss = true,
     ) {}
 
     public function addIntegrityPercent(float $percentageToAdd, float $maxIntegrityPercent): void

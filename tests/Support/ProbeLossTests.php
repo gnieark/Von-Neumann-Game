@@ -6,6 +6,7 @@ use VonNeumannGame\Database\StorageTransaction;
 use VonNeumannGame\Domain\Manny;
 use VonNeumannGame\Domain\ProbeStatus;
 use VonNeumannGame\Repository\ProbeAdmissionClosedException;
+use VonNeumannGame\Repository\ProbeLogbookRepository;
 use VonNeumannGame\Sector\Asteroid;
 use VonNeumannGame\Sector\SectorContent;
 use VonNeumannGame\Sector\SectorCoordinates;
@@ -23,6 +24,8 @@ require_once __DIR__ . '/ProbeLossFixture.php';
     $f['files']->save(new SectorContent($sector, [$rock]));
     (new StorageTransaction($db))->run(fn() => $f['stocks']->create('loss-rock-create', $rock->getId(), $amounts));
     [$probe, $manny] = miningAtomicActor($f, 'loss-admitted', $sector);
+    $logbook = new ProbeLogbookRepository($db);
+    $logbook->create($probe->id, 'Final approach', 'Probe lost.', public: true);
     $survivor = $f['probes']->createForPlayer($probe->playerId, 'Survivor', $sector);
     $manny = $f['mining']->startMining($probe, $manny->uid, $rock->getId(), 'metals', 0.1);
     $event = miningAtomicDue($f, $manny);
@@ -39,6 +42,7 @@ require_once __DIR__ . '/ProbeLossFixture.php';
     $f['losses']->resumeLoss($probe->id);
     $test->assertEquals(null, $f['mannies']->findById($manny->id), 'finalization deletes the returned Manny instead of publishing stale abandonment');
     $test->assertEquals(null, $f['probes']->findById($probe->id), 'drained loss deletes the probe');
+    $test->assertEquals(0, $logbook->countByProbe($probe->id), 'physical probe loss removes public pages');
     $test->assertEquals($survivor->id, $f['players']->findById($probe->playerId)->defaultProbeId, 'loss transfers the default instance');
     $alertCount = (int) $db->query('SELECT COUNT(*) FROM probe_damage_warnings')->fetchColumn();
     $f['losses']->handleTerminalProbeLoss($probe, 'laser_damage');
@@ -62,6 +66,8 @@ require_once __DIR__ . '/ProbeLossFixture.php';
     $test->assertEquals(0.9, $f['stocks']->find($rock->getId())['amounts']['metals'], 'closure before admission leaves source unchanged');
 
     [$last, $idle] = miningAtomicActor($f, 'loss-crashed-admission', $sector);
+    $f['probes']->setSuspendLogbookSharingOnContactLoss($last->id, false);
+    $logbook->create($last->id, 'Last entry', 'Private.');
     $abandonedToken = $f['operations']->admit([$last->id]);
     $last->status = ProbeStatus::Dead; $f['probes']->save($last);
     $f['losses']->handleTerminalProbeLoss($last, 'movement_collision');
@@ -72,6 +78,9 @@ require_once __DIR__ . '/ProbeLossFixture.php';
     $reassigned = $f['losses']->reassignMindSnapshot($f['players']->findById($last->playerId), $last);
     $test->assert($reassigned['probe']->id !== $last->id, 'last probe reassigns only after cleanup completed');
     $test->assertEquals(null, $f['probes']->findById($last->id), 'reassignment removes the terminal anchor');
+    $test->assertEquals(0, $logbook->countByProbe($last->id), 'reassignment removes the old journal');
+    $test->assertEquals(0, $logbook->countByProbe($reassigned['probe']->id), 'new chassis starts with an empty journal');
+    $test->assert($reassigned['probe']->suspendLogbookSharingOnContactLoss, 'new chassis starts with suspension enabled');
 
     [$nested, $nestedManny] = miningAtomicActor($f, 'loss-nested', $sector);
     $db->beginTransaction();
@@ -137,12 +146,16 @@ require_once __DIR__ . '/ProbeLossFixture.php';
     $test->assertEquals($beforeAlerts + 1, (int) $db->query('SELECT COUNT(*) FROM probe_damage_warnings')->fetchColumn(), 'recovery publishes exactly one finalization notification');
 
     [$account] = miningAtomicActor($f, 'loss-account', $sector);
+    $logbook->create($account->id, 'Private', 'First.');
+    $logbook->create($account->id, 'Public', 'Second.', public: true);
     $ticket = $f['operations']->admit([$account->id]);
     $deletion = new \VonNeumannGame\Auth\AccountDeletionService($db, $f['probes'], $f['mannies'], $f['sectors'], $f['mining']);
     try { $deletion->deletePlayer($f['players']->findById($account->playerId)); $test->assert(false, 'account deletion waits for admitted work'); }
     catch (RuntimeException) { $test->assert($f['probes']->findById($account->id) !== null, 'account deletion leaves inventory intact when an operation is admitted'); }
     $f['operations']->execute($ticket, [$account->id], static fn() => null);
-    $deletion->deletePlayer($f['players']->findById($account->playerId));
+    $stats = $deletion->deletePlayer($f['players']->findById($account->playerId));
+    $test->assertEquals(2, $stats['probeLogbookPages'], 'account deletion counts both journal visibilities');
+    $test->assertEquals(0, $logbook->countByProbe($account->id), 'account deletion removes private and public pages');
     $test->assertEquals(null, $f['players']->findById($account->playerId), 'account deletion succeeds after the operation resolves');
 
     // Migration is explicit and repeatable, preserving closed tombstones.

@@ -2,6 +2,17 @@
 
 Toutes les modifications notables de Von Neumann Game seront documentées ici, avec une attention particulière aux changements qui peuvent impacter les frontends et les intégrations API.
 
+## 2027-01-01
+
+### Changed
+
+- Préparation du stockage des journaux partagés. Les pages existantes restent privées et la suspension du partage en cas de perte de contact est activée par défaut. Le sommaire ne charge plus le texte des pages. L’API reste en **v161** et la lecture par un tiers reste fermée.
+- Pour une base SQLite ou MariaDB existante, exécutez `php scripts/one-shot-scripts/migrate-logbook-sharing.php --dry-run` puis `php scripts/one-shot-scripts/migrate-logbook-sharing.php --apply` avant la mise à jour des processus PHP. Une nouvelle exécution conserve les choix enregistrés.
+
+### Fixed
+
+- La suppression d’un compte efface désormais les pages du journal de chaque sonde avant de supprimer la sonde.
+
 ## 2026-12-31
 
 ### Fixed

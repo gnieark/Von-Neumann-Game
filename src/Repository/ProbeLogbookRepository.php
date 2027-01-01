@@ -6,19 +6,22 @@ namespace VonNeumannGame\Repository;
 
 use PDO;
 use VonNeumannGame\Domain\ProbeLogbookPage;
+use VonNeumannGame\Domain\ProbeLogbookPageSummary;
 
 final class ProbeLogbookRepository
 {
+    private const SUMMARY_COLUMNS = 'id, probe_id, title, sort_order, created_at, updated_at, public';
+
     public function __construct(private readonly PDO $pdo) {}
 
-    public function create(int $probeId, string $title, string $content): ProbeLogbookPage
+    public function create(int $probeId, string $title, string $content, bool $public = false): ProbeLogbookPage
     {
         $now = gmdate('c');
         $sortOrder = $this->nextSortOrder($probeId);
         $stmt = $this->pdo->prepare(
             'INSERT INTO probe_logbook_pages
-             (probe_id, title, content, sort_order, created_at, updated_at)
-             VALUES (:probe_id, :title, :content, :sort_order, :created_at, :updated_at)'
+             (probe_id, title, content, sort_order, created_at, updated_at, public)
+             VALUES (:probe_id, :title, :content, :sort_order, :created_at, :updated_at, :public)'
         );
         $stmt->execute([
             'probe_id' => $probeId,
@@ -27,31 +30,35 @@ final class ProbeLogbookRepository
             'sort_order' => $sortOrder,
             'created_at' => $now,
             'updated_at' => $now,
+            'public' => (int) $public,
         ]);
 
         return $this->findByIdForProbe((int) $this->pdo->lastInsertId(), $probeId) ?? throw new \RuntimeException('Logbook page creation failed.');
     }
 
-    public function findByIdForProbe(int $id, int $probeId): ?ProbeLogbookPage
+    public function findByIdForProbe(int $id, int $probeId, bool $publicOnly = false): ?ProbeLogbookPage
     {
-        $stmt = $this->pdo->prepare('SELECT * FROM probe_logbook_pages WHERE id = :id AND probe_id = :probe_id');
+        $stmt = $this->pdo->prepare(
+            'SELECT ' . self::SUMMARY_COLUMNS . ', content FROM probe_logbook_pages
+             WHERE id = :id AND ' . $this->probeFilter($publicOnly)
+        );
         $stmt->execute([
             'id' => $id,
             'probe_id' => $probeId,
         ]);
         $row = $stmt->fetch();
 
-        return $row ? $this->hydrate($row) : null;
+        return $row ? new ProbeLogbookPage(...$this->metadata($row), content: (string) $row['content']) : null;
     }
 
     /**
-     * @return list<ProbeLogbookPage>
+     * @return list<ProbeLogbookPageSummary>
      */
-    public function listByProbe(int $probeId, int $limit = 10, int $offset = 0): array
+    public function listByProbe(int $probeId, int $limit = 10, int $offset = 0, bool $publicOnly = false): array
     {
         $stmt = $this->pdo->prepare(
-            'SELECT * FROM probe_logbook_pages
-             WHERE probe_id = :probe_id
+            'SELECT ' . self::SUMMARY_COLUMNS . ' FROM probe_logbook_pages
+             WHERE ' . $this->probeFilter($publicOnly) . '
              ORDER BY sort_order ASC, created_at ASC, id ASC
              LIMIT :limit OFFSET :offset'
         );
@@ -60,34 +67,43 @@ final class ProbeLogbookRepository
         $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
         $stmt->execute();
 
-        return array_map(fn(array $row): ProbeLogbookPage => $this->hydrate($row), $stmt->fetchAll());
+        return array_map(fn(array $row): ProbeLogbookPageSummary => new ProbeLogbookPageSummary(...$this->metadata($row)), $stmt->fetchAll());
     }
 
-    public function countByProbe(int $probeId): int
+    public function countByProbe(int $probeId, bool $publicOnly = false): int
     {
-        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM probe_logbook_pages WHERE probe_id = :probe_id');
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM probe_logbook_pages WHERE ' . $this->probeFilter($publicOnly));
         $stmt->execute(['probe_id' => $probeId]);
 
         return (int) $stmt->fetchColumn();
     }
 
-    public function update(ProbeLogbookPage $page, ?string $title = null, ?string $content = null): ProbeLogbookPage
+    private function probeFilter(bool $publicOnly): string
     {
-        $page->title = $title ?? $page->title;
-        $page->content = $content ?? $page->content;
-        $page->updatedAt = gmdate('c');
+        return $publicOnly ? 'probe_id = :probe_id AND public = 1' : 'probe_id = :probe_id';
+    }
+
+    public function update(
+        ProbeLogbookPage $page,
+        ?string $title = null,
+        ?string $content = null,
+        ?bool $public = null,
+    ): ProbeLogbookPage {
+        $changes = array_filter([
+            'title' => $title,
+            'content' => $content,
+            'public' => $public === null ? null : (int) $public,
+        ], static fn($value): bool => $value !== null);
+        if (!$changes) {
+            throw new \InvalidArgumentException('A logbook update requires at least one field.');
+        }
+        $changes['updated_at'] = gmdate('c');
+        $assignments = array_map(static fn(string $column): string => "$column = :$column", array_keys($changes));
         $stmt = $this->pdo->prepare(
-            'UPDATE probe_logbook_pages
-             SET title = :title, content = :content, updated_at = :updated_at
+            'UPDATE probe_logbook_pages SET ' . implode(', ', $assignments) . '
              WHERE id = :id AND probe_id = :probe_id'
         );
-        $stmt->execute([
-            'id' => $page->id,
-            'probe_id' => $page->probeId,
-            'title' => $page->title,
-            'content' => $page->content,
-            'updated_at' => $page->updatedAt,
-        ]);
+        $stmt->execute($changes + ['id' => $page->id, 'probe_id' => $page->probeId]);
 
         return $this->findByIdForProbe($page->id, $page->probeId) ?? throw new \RuntimeException('Logbook page update failed.');
     }
@@ -109,16 +125,16 @@ final class ProbeLogbookRepository
         return max(1, (int) $stmt->fetchColumn());
     }
 
-    private function hydrate(array $row): ProbeLogbookPage
+    private function metadata(array $row): array
     {
-        return new ProbeLogbookPage(
-            (int) $row['id'],
-            (int) $row['probe_id'],
-            (string) $row['title'],
-            (string) $row['content'],
-            (int) $row['sort_order'],
-            (string) $row['created_at'],
-            (string) $row['updated_at'],
-        );
+        return [
+            'id' => (int) $row['id'],
+            'probeId' => (int) $row['probe_id'],
+            'title' => (string) $row['title'],
+            'sortOrder' => (int) $row['sort_order'],
+            'createdAt' => (string) $row['created_at'],
+            'updatedAt' => (string) $row['updated_at'],
+            'public' => (bool) $row['public'],
+        ];
     }
 }
