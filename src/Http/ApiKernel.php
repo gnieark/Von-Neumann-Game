@@ -61,7 +61,7 @@ use VonNeumannGame\Sector\SectorGrid;
 final class ApiKernel
 {
     /** Bump when the public API contract changes. */
-    public const API_VERSION = 161;
+    public const API_VERSION = 162;
     private ?ApiRouter $router = null;
     private ?ForumApiController $forumController = null;
     private ?ProbeManniesApiController $probeManniesController = null;
@@ -227,23 +227,9 @@ final class ApiKernel
             ApiRoute::regex('#^/api/probe/(\d+)/messages/(\d+)/reply-to-expected-answers$#', ['POST'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute($ctx, fn(Player $player, NeumannProbe $probe): ApiResponse => $this->probeMessageExpectedReplyResponse($player, $probe, $ctx->intParam(1), $ctx->body), $ctx->intParam(0), ['POST'])),
             ApiRoute::regex('#^/api/probe/(\d+)/messages/(\d+)/read$#', ['PATCH'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute($ctx, fn(Player $player, NeumannProbe $probe): ApiResponse => $this->probeMessageReadResponse($player, $ctx->intParam(1), $probe), $ctx->intParam(0), ['PATCH'])),
             ApiRoute::regex('#^/api/probe/messages/(\d+)/read$#', ['PATCH'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedRoute($ctx->method, ['PATCH'], $ctx->headers, fn(Player $player): ApiResponse => $this->probeMessageReadResponse($player, $ctx->intParam(0)))),
-            ApiRoute::regex('#^/api/probe/(\d+)/logbook-pages/(\d+)$#', ['GET', 'PATCH', 'DELETE'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute(
+            ApiRoute::regex('#^/api/probe/(\d+)/logbook-pages?/(\d+)$#', ['GET', 'PATCH', 'DELETE'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute(
                 $ctx,
-                fn(Player $player, NeumannProbe $probe): ApiResponse => match ($ctx->method) {
-                    'GET' => $this->probeLogbookPageResponse($player, $ctx->intParam(1), $probe),
-                    'PATCH' => $this->probeLogbookPageUpdateResponse($player, $ctx->intParam(1), $ctx->body, $probe),
-                    'DELETE' => $this->probeLogbookPageDeleteResponse($player, $ctx->intParam(1), $probe),
-                },
-                $ctx->intParam(0),
-                ['GET', 'PATCH', 'DELETE'],
-            )),
-            ApiRoute::regex('#^/api/probe/(\d+)/logbook-page/(\d+)$#', ['GET', 'PATCH', 'DELETE'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute(
-                $ctx,
-                fn(Player $player, NeumannProbe $probe): ApiResponse => match ($ctx->method) {
-                    'GET' => $this->probeLogbookPageResponse($player, $ctx->intParam(1), $probe),
-                    'PATCH' => $this->probeLogbookPageUpdateResponse($player, $ctx->intParam(1), $ctx->body, $probe),
-                    'DELETE' => $this->probeLogbookPageDeleteResponse($player, $ctx->intParam(1), $probe),
-                },
+                fn(Player $player, NeumannProbe $probe): ApiResponse => $this->probeLogbookPageResponse($ctx, $probe),
                 $ctx->intParam(0),
                 ['GET', 'PATCH', 'DELETE'],
             )),
@@ -347,12 +333,12 @@ final class ApiKernel
             ApiRoute::regex('#^/api/probe/(\d+)/logbook-pages$#', ['GET', 'POST'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute(
                 $ctx,
                 fn(Player $player, NeumannProbe $probe): ApiResponse => $ctx->method === 'POST'
-                    ? $this->probeLogbookPageCreateResponse($player, $ctx->body, $probe)
+                    ? $this->probeLogbookPageCreateResponse($ctx->body, $probe)
                     : $this->probeLogbookPagesResponse($player, $ctx->query, $probe),
                 $ctx->intParam(0),
                 ['GET', 'POST'],
             )),
-            ApiRoute::regex('#^/api/probe/(\d+)/logbook-page$#', ['POST'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute($ctx, fn(Player $player, NeumannProbe $probe): ApiResponse => $this->probeLogbookPageCreateResponse($player, $ctx->body, $probe), $ctx->intParam(0), ['POST'])),
+            ApiRoute::regex('#^/api/probe/(\d+)/logbook-page$#', ['POST'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute($ctx, fn(Player $player, NeumannProbe $probe): ApiResponse => $this->probeLogbookPageCreateResponse($ctx->body, $probe), $ctx->intParam(0), ['POST'])),
             ApiRoute::regex('#^/api/probe/(\d+)/alerts/mark-all-read$#', ['POST'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute($ctx, fn(Player $player, NeumannProbe $probe): ApiResponse => $this->probeAlertsMarkAllReadResponse($player, $probe), $ctx->intParam(0), ['POST'])),
             ApiRoute::regex('#^/api/probe/(\d+)/alerts$#', ['GET', 'DELETE'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute(
                 $ctx,
@@ -1334,52 +1320,52 @@ final class ApiKernel
             return ApiResponse::error(404, 'not_found', 'Probe not found.');
         }
 
-        $data = null;
-        if ($body !== null && trim($body) !== '') {
-            $decoded = $this->decodeJsonBody($body);
-            if (!is_array($decoded)) {
-                return ApiResponse::error(400, 'bad_request', 'JSON body is invalid.');
-            }
-
-            $data = $decoded;
+        $emptyBody = $body === null || trim($body) === '';
+        $data = $emptyBody ? [] : $this->decodeJsonBody($body);
+        if ($data === null) {
+            return ApiResponse::error(400, 'bad_request', 'JSON body is invalid.');
+        }
+        if (array_key_exists('name', $data) && !is_string($data['name'])) {
+            return ApiResponse::error(400, 'bad_request', 'Probe name must be a string.');
         }
 
-        $modified = false;
-
-        // Handle renaming when provided in JSON body
-        if (is_array($data) && array_key_exists('name', $data)) {
-            if (!is_string($data['name'])) {
-                return ApiResponse::error(400, 'bad_request', 'Probe name must be a string.');
+        $setting = 'suspendLogbookSharingOnContactLoss';
+        $changeSharing = array_key_exists($setting, $data);
+        if ($changeSharing) {
+            if (!is_bool($data[$setting])) {
+                return ApiResponse::error(400, 'bad_request', "$setting must be a boolean.");
             }
+            if (array_key_exists('isDefault', $data) && !is_bool($data['isDefault'])) {
+                return ApiResponse::error(400, 'bad_request', 'isDefault must be a boolean.');
+            }
+            if (array_diff(array_keys($data), ['name', 'isDefault', $setting])) {
+                return ApiResponse::error(400, 'bad_request', 'Unknown probe field.');
+            }
+        }
 
-            $this->probes->withProbeLock($targetProbe->id, function () use ($targetProbe, $data): void {
-                $this->probes->rename($targetProbe->id, $data['name']);
+        $shouldSetDefault = $emptyBody || in_array($data['isDefault'] ?? false, [true, 1, '1'], true);
+        if ($shouldSetDefault || $changeSharing) {
+            $reachable = $this->routeProbe($player, $probeId);
+            if ($reachable instanceof ApiResponse) {
+                return $reachable;
+            }
+            if ($changeSharing) {
+                $this->movements->ensureProbeOperational($reachable);
+            }
+        }
+
+        if (isset($data['name']) || $changeSharing || $shouldSetDefault) {
+            $this->probes->withProbeLock($probeId, function () use ($probeId, $player, $data, $setting, $shouldSetDefault): void {
+                if (isset($data['name'])) {
+                    $this->probes->rename($probeId, $data['name']);
+                }
+                if (isset($data[$setting])) {
+                    $this->probes->setSuspendLogbookSharingOnContactLoss($probeId, $data[$setting]);
+                }
+                if ($shouldSetDefault) {
+                    $this->players->setDefaultProbe($player->id, $probeId);
+                }
             });
-            $modified = true;
-        }
-
-        // Determine whether we should perform the default selection.
-        // Backwards compatibility: a PATCH with no body (legacy clients) should still switch the default probe.
-        $shouldSetDefault = false;
-        if ($body === null || trim((string) $body) === '') {
-            // legacy behavior: empty body => set as default
-            $shouldSetDefault = true;
-        } elseif (is_array($data) && array_key_exists('isDefault', $data)) {
-            // explicit isDefault field controls default selection
-            $isDefaultVal = $data['isDefault'];
-            $shouldSetDefault = ($isDefaultVal === true || $isDefaultVal === 1 || $isDefaultVal === '1');
-        }
-
-        if ($shouldSetDefault) {
-            $currentProbe = $this->movements->refreshProbeMovementState($this->requiredProbe($player));
-            $targetProbe = $this->movements->refreshProbeMovementState($targetProbe);
-            if (!$this->scut->canSectorsCommunicate($currentProbe->currentSector, $targetProbe->currentSector)) {
-                return ApiResponse::error(422, 'probe_not_in_same_sector', 'Default probe can only be changed when both probes are in the same sector or inside the same SCUT network coverage.');
-            }
-
-            $this->probes->withProbeGuards([$targetProbe->id], fn() => $this->players->setDefaultProbe($player->id, $targetProbe->id));
-            $player = $this->players->findById($player->id) ?? $player;
-            $modified = true;
         }
 
         return $this->probeListResponse($player);
@@ -1458,7 +1444,7 @@ final class ApiKernel
     }
 
     /**
-     * @return array{id:int, name:string, status:string, isDefault:bool, isReachable:bool}
+     * @return array{id:int, name:string, model:string, status:string, isDefault:bool, isReachable:bool, suspendLogbookSharingOnContactLoss:bool}
      */
     private function probeSummaryArray(Player $player, NeumannProbe $probe, NeumannProbe $defaultProbe): array
     {
@@ -1471,6 +1457,7 @@ final class ApiKernel
             'model' => $probe->model,
             'status' => $probe->status->value,
             'isDefault' => $isDefault,
+            'suspendLogbookSharingOnContactLoss' => $probe->suspendLogbookSharingOnContactLoss,
             'isReachable' => $isDefault || $this->scut->canSectorsCommunicate($defaultProbe->currentSector, $probe->currentSector),
         ];
     }
@@ -2054,21 +2041,62 @@ final class ApiKernel
         ]);
     }
 
-    private function probeLogbookPageResponse(Player $player, int $pageId, NeumannProbe $probe): ApiResponse
+    private function probeLogbookPageResponse(ApiRouteContext $ctx, NeumannProbe $probe): ApiResponse
     {
-        $probe = $this->movements->refreshProbeMovementState($probe);
         $this->movements->ensureProbeOperational($probe);
-        $page = $this->logbookRepository()->findByIdForProbe($pageId, $probe->id);
-        if ($page === null) {
-            return ApiResponse::error(404, 'not_found', 'Logbook page not found.');
+        $pageId = $ctx->intParam(1);
+        if ($ctx->method === 'GET') {
+            $page = $this->logbookRepository()->findByIdForProbe($pageId, $probe->id);
+            return $page === null
+                ? ApiResponse::error(404, 'not_found', 'Logbook page not found.')
+                : $this->logbookDetailResponse($page);
         }
 
-        return new ApiResponse(200, ['page' => $this->probeLogbookPageArray($page)]);
+        // All page writers take this lock before reading the version they will change.
+        return $this->probes->withProbeLock($probe->id, function () use ($ctx, $probe, $pageId): ApiResponse {
+            $page = $this->logbookRepository()->findByIdForProbe($pageId, $probe->id);
+            if ($page === null) {
+                return ApiResponse::error(404, 'not_found', 'Logbook page not found.');
+            }
+            if ($ctx->method === 'DELETE') {
+                $this->logbookRepository()->delete($page);
+                return new ApiResponse(204, []);
+            }
+
+            $data = $this->decodeJsonBody($ctx->body);
+            if ($data === null) {
+                return ApiResponse::error(400, 'bad_request', 'JSON body must contain a logbook page update.');
+            }
+            $payload = $this->probeLogbookPagePayload($data, requireBoth: false);
+            if ($payload instanceof ApiResponse) {
+                return $payload;
+            }
+            if ($payload === []) {
+                return ApiResponse::error(400, 'bad_request', 'Logbook page update must contain title, content or public.');
+            }
+
+            $ifMatch = $this->headerValue($ctx->headers, 'If-Match');
+            if ($ifMatch !== null && $ifMatch !== '*'
+                && !in_array($this->logbookDetailResponse($page)->headers['ETag'], array_map('trim', explode(',', $ifMatch)), true)) {
+                return ApiResponse::error(412, 'precondition_failed', 'The logbook page changed. Review it again before saving.');
+            }
+
+            return $this->logbookDetailResponse($this->logbookRepository()->update($page, ...$payload));
+        });
     }
 
-    private function probeLogbookPageCreateResponse(Player $player, ?string $body, NeumannProbe $probe): ApiResponse
+    private function logbookDetailResponse(ProbeLogbookPage $page, int $status = 200): ApiResponse
     {
-        $probe = $this->movements->refreshProbeMovementState($probe);
+        $body = ['page' => $this->probeLogbookPageArray($page)];
+        $json = json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        return new ApiResponse($status, $body, [
+            'Content-Type' => 'application/json',
+            'ETag' => '"' . hash('sha256', $json) . '"',
+        ]);
+    }
+
+    private function probeLogbookPageCreateResponse(?string $body, NeumannProbe $probe): ApiResponse
+    {
         $this->movements->ensureProbeOperational($probe);
         $data = $this->decodeJsonBody($body);
         if (!is_array($data)) {
@@ -2080,54 +2108,11 @@ final class ApiKernel
             return $payload;
         }
 
-        $page = $this->logbookRepository()->create($probe->id, $payload['title'], $payload['content']);
-
-        return new ApiResponse(201, ['page' => $this->probeLogbookPageArray($page)]);
-    }
-
-    private function probeLogbookPageUpdateResponse(Player $player, int $pageId, ?string $body, NeumannProbe $probe): ApiResponse
-    {
-        $probe = $this->movements->refreshProbeMovementState($probe);
-        $this->movements->ensureProbeOperational($probe);
-        $page = $this->logbookRepository()->findByIdForProbe($pageId, $probe->id);
-        if ($page === null) {
-            return ApiResponse::error(404, 'not_found', 'Logbook page not found.');
-        }
-
-        $data = $this->decodeJsonBody($body);
-        if (!is_array($data)) {
-            return ApiResponse::error(400, 'bad_request', 'JSON body must contain a logbook page update.');
-        }
-
-        $payload = $this->probeLogbookPagePayload($data, requireBoth: false);
-        if ($payload instanceof ApiResponse) {
-            return $payload;
-        }
-        if (!array_key_exists('title', $payload) && !array_key_exists('content', $payload)) {
-            return ApiResponse::error(400, 'bad_request', 'Logbook page update must contain title or content.');
-        }
-
-        return new ApiResponse(200, [
-            'page' => $this->probeLogbookPageArray($this->logbookRepository()->update(
-                $page,
-                $payload['title'] ?? null,
-                $payload['content'] ?? null,
-            )),
-        ]);
-    }
-
-    private function probeLogbookPageDeleteResponse(Player $player, int $pageId, NeumannProbe $probe): ApiResponse
-    {
-        $probe = $this->movements->refreshProbeMovementState($probe);
-        $this->movements->ensureProbeOperational($probe);
-        $page = $this->logbookRepository()->findByIdForProbe($pageId, $probe->id);
-        if ($page === null) {
-            return ApiResponse::error(404, 'not_found', 'Logbook page not found.');
-        }
-
-        $this->logbookRepository()->delete($page);
-
-        return new ApiResponse(204, []);
+        $page = $this->probes->withProbeLock(
+            $probe->id,
+            fn() => $this->logbookRepository()->create($probe->id, ...$payload),
+        );
+        return $this->logbookDetailResponse($page, 201);
     }
 
     private function probeDamageWarningsResponse(Player $player, ?NeumannProbe $probe = null): ApiResponse
@@ -3497,6 +3482,7 @@ final class ApiKernel
             'id' => $page->id,
             'probeId' => $page->probeId,
             'title' => $page->title,
+            'public' => $page->public,
             'sortOrder' => $page->sortOrder,
             'createdAt' => $page->createdAt,
             'updatedAt' => $page->updatedAt,
@@ -3511,7 +3497,7 @@ final class ApiKernel
 
     /**
      * @param array<string, mixed> $data
-     * @return array{title?: string, content?: string}|ApiResponse
+     * @return array{title?: string, content?: string, public?: bool}|ApiResponse
      */
     private function probeLogbookPagePayload(array $data, bool $requireBoth): array|ApiResponse
     {
@@ -3536,6 +3522,13 @@ final class ApiKernel
             }
 
             $payload[$field] = $value;
+        }
+
+        if (array_key_exists('public', $data)) {
+            if (!is_bool($data['public'])) {
+                return ApiResponse::error(400, 'bad_request', 'Logbook page public must be a boolean.');
+            }
+            $payload['public'] = $data['public'];
         }
 
         return $payload;

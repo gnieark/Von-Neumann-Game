@@ -18,4 +18,10 @@ final readonly class ProbeLogbookPage extends ProbeLogbookPageSummary
     ) {
         parent::__construct($id, $probeId, $title, $sortOrder, $createdAt, $updatedAt, $public);
     }
+
+    /** Identifies the text under review independently of visibility, rank and presentation. */
+    public function contentReference(): string
+    {
+        return hash('sha256', json_encode([$this->probeId, $this->id, $this->title, $this->content], JSON_THROW_ON_ERROR));
+    }
 }

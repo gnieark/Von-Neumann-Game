@@ -2,10 +2,46 @@
 
 declare(strict_types=1);
 
+use VonNeumannGame\AppFactory;
 use VonNeumannGame\Database\SchemaInitializer;
+use VonNeumannGame\Repository\NeumannProbeRepository;
+use VonNeumannGame\Repository\PlayerRepository;
+use VonNeumannGame\Repository\ProbeDamageWarningRepository;
+use VonNeumannGame\Repository\ScutNetworkRepository;
+use VonNeumannGame\Repository\ScutRelayRepository;
+use VonNeumannGame\Sector\SectorCoordinates;
+use VonNeumannGame\Service\ScutNetworkService;
 
 final class LogbookSharingFixture
 {
+    /** Alice on A, her drone on A and B, Bob on B. */
+    public static function api(string $root): array
+    {
+        mkdir("$root/config", 0700, true);
+        foreach (['app' => ['universePath' => 'universe'], 'redis' => ['rateLimit' => ['enabled' => false]],
+            'gameplay' => [], 'universe' => [], 'database' => ['driver' => 'sqlite', 'path' => 'game.sqlite']] as $name => $config) {
+            file_put_contents("$root/config/$name.json", json_encode($config, JSON_THROW_ON_ERROR));
+        }
+        $factory = new AppFactory($root);
+        $db = $factory->pdo(initializeSchema: true);
+        $players = new PlayerRepository($db);
+        $probes = new NeumannProbeRepository($db);
+        $auth = $factory->authService($db);
+        $scut = new ScutNetworkService(new ScutRelayRepository($db), new ScutNetworkRepository($db), $probes, new ProbeDamageWarningRepository($db));
+        $center = new SectorCoordinates(12004, 4006, 12);
+        foreach (['A' => -8, 'B' => 8] as $name => $offset) {
+            $scut->turnOnRelay($scut->createOffRelay($center->add($offset, 0, 0))->id, $name);
+        }
+        $ships = $headers = [];
+        foreach (['Alice' => -16, 'Bob' => 16] as $name => $offset) {
+            $player = $players->createPlayer($name, null, homeSector: $center->add($offset, 0, 0));
+            $ships[$name] = $probes->createForPlayer($player->id, $name, $player->homeSector);
+            $headers[$name] = ['Authorization' => 'Bearer ' . $auth->createSessionForPlayer($player)['token']];
+        }
+        $ships['drone'] = $probes->createForPlayer($ships['Alice']->playerId, 'Drone', $center);
+        return [$factory->apiKernel($db), $db, $ships, $headers];
+    }
+
     /** Keep foreign keys active and isolate each run, including on the development MariaDB. */
     public static function withSchema(PDO $connection, bool $legacy, callable $test): void
     {

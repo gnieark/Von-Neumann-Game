@@ -2,7 +2,7 @@ openapi: 3.0.3
 # Internal SQL stock lifecycle/forgotten-Manny migration does not alter public stock representations.
 info:
   title: Von Neumann Game API
-  version: '161'
+  version: '162'
   description: >
     Authenticated endpoints are rate-limited per bearer token using a shared
     sliding window. Whenever the rate limiter is consulted and available,
@@ -390,7 +390,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiVersionResponse'
               example:
-                apiVersion: 161
+                apiVersion: 162
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
   /api/session:
@@ -1115,6 +1115,10 @@ paths:
         default probe. The current default probe and the requested probe must
         be in the same sector, or both sectors must be covered by the same
         active SCUT network, before the default probe can be changed.
+        A request without a body selects the default probe. A name alone
+        can be changed outside contact range. When `suspendLogbookSharingOnContactLoss`
+        is supplied, the probe must be controllable. If it is out of range,
+        the entire request fails with 422, including any rename or default selection.
       parameters:
         - name: probeId
           in: path
@@ -1131,9 +1135,10 @@ paths:
             example:
               name: New probe name
               isDefault: true
+              suspendLogbookSharingOnContactLoss: false
       responses:
         '200':
-          description: Default probe updated
+          description: Updated probe list
           content:
             application/json:
               schema:
@@ -1719,7 +1724,7 @@ paths:
       tags: [logbook]
       summary: List probe logbook pages
       description: >
-        Returns the selected probe's logbook pages, sorted by probe-local
+        Returns the owner's private and public summaries without content, sorted by probe-local
         order. The default page size is 10 entries; use `limit` and `offset`
         to retrieve more.
       parameters:
@@ -1760,11 +1765,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-  /api/probe/{probeId}/logbook-page:
-    post:
+    post: &createLogbookPage
       tags: [logbook]
       summary: Create a probe logbook page
-      description: Creates a page in the selected probe's logbook.
+      description: >
+        Owner only. Pages start private unless public is explicitly true.
+        Publication stores the author's choice. Other accounts cannot read this journal in this version.
       parameters:
         - $ref: '#/components/parameters/ProbeId'
       requestBody:
@@ -1775,10 +1781,16 @@ paths:
               $ref: '#/components/schemas/ProbeLogbookPageRequest'
             example:
               title: Premier relais SCUT
-              content: Le relais est stable. Manny pretend que ce n'est pas une lampe de chevet.
+              content: Le relais est stable. Manny prétend que ce n'est pas une lampe de chevet.
+              public: true
       responses:
         '201':
           description: Probe logbook page created
+          headers:
+            ETag:
+              description: Strong validator for the returned page detail.
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -1795,16 +1807,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-  /api/probe/{probeId}/logbook-page/{logbookPageId}:
+  /api/probe/{probeId}/logbook-page:
+    post: *createLogbookPage
+  /api/probe/{probeId}/logbook-page/{logbookPageId}: &logbookPageDetail
     get:
       tags: [logbook]
       summary: Get a probe logbook page
+      description: Owner only. Keep the strong ETag to guard a subsequent edit or publication with If-Match.
       parameters:
         - $ref: '#/components/parameters/ProbeId'
         - $ref: '#/components/parameters/LogbookPageId'
       responses:
         '200':
           description: Probe logbook page
+          headers:
+            ETag:
+              description: Strong validator for the returned page detail.
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -1822,21 +1842,44 @@ paths:
     patch:
       tags: [logbook]
       summary: Update a probe logbook page
+      description: >
+        Owner only. Supply at least one of title, content or public. Omitted
+        fields are preserved. Editing a public page keeps it public unless
+        explicitly withdrawn. Only the latest text is stored.
       parameters:
         - $ref: '#/components/parameters/ProbeId'
         - $ref: '#/components/parameters/LogbookPageId'
+        - name: If-Match
+          in: header
+          required: false
+          description: >
+            Send the quoted strong ETag of the reviewed detail to prevent
+            overwriting or publishing a changed page. Weak tags do not match.
+            Omit to update without a version check.
+          schema:
+            type: string
+          example: '"b3a8b5a66790a8583eaff611f8f6dfce2a89df0219405a73d9e2d9305b36c687"'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/ProbeLogbookPageUpdateRequest'
-            example:
-              title: Premier relais SCUT, addendum
-              content: Le relais est stable. La lampe de chevet aussi.
+            examples:
+              publish:
+                value: {public: true}
+              withdraw:
+                value: {public: false}
+              edit:
+                value: {title: "Premier relais SCUT, addendum", content: "Le relais est stable."}
       responses:
         '200':
           description: Probe logbook page updated
+          headers:
+            ETag:
+              description: Strong validator for the returned page detail.
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -1847,6 +1890,16 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '412':
+          description: The saved version no longer matches If-Match. No changes were made.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: precondition_failed
+                  message: The logbook page changed. Review it again before saving.
         '422':
           description: Probe is owned but outside same-sector or same-SCUT reach
           content:
@@ -1872,6 +1925,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /api/probe/{probeId}/logbook-pages/{logbookPageId}: *logbookPageDetail
   /api/probe/{probeId}/alerts:
     get:
       tags: [alerts]
@@ -7485,7 +7539,7 @@ components:
               $ref: '#/components/schemas/Vector'
     ProbeSummary:
       type: object
-      required: [id, name, model, status, isDefault, isReachable]
+      required: [id, name, model, status, isDefault, isReachable, suspendLogbookSharingOnContactLoss]
       properties:
         id:
           type: integer
@@ -7502,6 +7556,9 @@ components:
         isReachable:
           type: boolean
           description: True when the probe is the default probe, in the same sector as the default probe, or inside shared active SCUT network coverage.
+        suspendLogbookSharingOnContactLoss:
+          type: boolean
+          description: Whether loss of contact with the current default probe suspends sharing. Initially true.
     ProbePatchRequest:
       type: object
       description: Optional fields to modify a probe. Any omitted field is left unchanged.
@@ -7512,6 +7569,11 @@ components:
         isDefault:
           type: boolean
           description: When true, attempt to set this probe as the player's default probe.
+        suspendLogbookSharingOnContactLoss:
+          type: boolean
+          description: >
+            Set to false to keep sharing after contact loss, or true to suspend it.
+            Requires control of the probe. Does not change page visibility flags.
       additionalProperties: false
     ProbeListResponse:
       type: object
@@ -7923,6 +7985,10 @@ components:
           type: string
           minLength: 1
           maxLength: 20000
+        public:
+          type: boolean
+          default: false
+          description: Set to true to mark the new page public.
     ProbeLogbookPageUpdateRequest:
       type: object
       minProperties: 1
@@ -7935,6 +8001,9 @@ components:
           type: string
           minLength: 1
           maxLength: 20000
+        public:
+          type: boolean
+          description: Mark the page public or private. Omission preserves the stored value.
     ProbeLogbookPageResponse:
       type: object
       required: [page]
@@ -7953,7 +8022,7 @@ components:
           $ref: '#/components/schemas/Pagination'
     ProbeLogbookPageSummary:
       type: object
-      required: [id, probeId, title, sortOrder, createdAt, updatedAt]
+      required: [id, probeId, title, public, sortOrder, createdAt, updatedAt]
       properties:
         id:
           type: integer
@@ -7963,6 +8032,9 @@ components:
           minimum: 1
         title:
           type: string
+        public:
+          type: boolean
+          description: Visibility selected by the owner, independent of temporary loss of contact.
         sortOrder:
           type: integer
           minimum: 1

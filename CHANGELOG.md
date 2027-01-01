@@ -4,9 +4,15 @@ Toutes les modifications notables de Von Neumann Game seront documentées ici, a
 
 ## 2027-01-01
 
+### Added
+
+- API **v162** — Le propriétaire peut marquer une page du journal comme publique dès sa création ou modifier sa visibilité avec `public`. Une nouvelle page est privée par défaut. Un PATCH qui omet ce champ conserve la visibilité enregistrée. Les sommaires et les détails indiquent ce choix. La lecture par d’autres joueurs reste fermée dans cette version.
+- Les réponses de détail renvoient un `ETag` fort. Pour publier la version que vous avez relue, transmettez cet identifiant dans l’en-tête facultatif `If-Match` du PATCH. Si la page a changé, le serveur répond `412` et laisse la page intacte.
+- Le réglage `suspendLogbookSharingOnContactLoss` figure dans la liste de vos sondes. Vous pouvez le modifier avec `PATCH /api/probe/{probeId}` tant que vous pilotez la sonde. Hors de portée, une requête qui contient ce réglage est refusée en entier avec `422`, y compris un éventuel renommage ou changement de sonde par défaut.
+
 ### Changed
 
-- Préparation du stockage des journaux partagés. Les pages existantes restent privées et la suspension du partage en cas de perte de contact est activée par défaut. Le sommaire ne charge plus le texte des pages. L’API reste en **v161** et la lecture par un tiers reste fermée.
+- Préparation du stockage des journaux partagés. Les pages existantes restent privées et la suspension du partage en cas de perte de contact est activée par défaut. Le sommaire ne charge plus le texte des pages.
 - Pour une base SQLite ou MariaDB existante, exécutez `php scripts/one-shot-scripts/migrate-logbook-sharing.php --dry-run` puis `php scripts/one-shot-scripts/migrate-logbook-sharing.php --apply` avant la mise à jour des processus PHP. Une nouvelle exécution conserve les choix enregistrés.
 
 ### Fixed

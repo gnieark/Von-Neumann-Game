@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Others fleet control
-  version: '161'
+  version: '162'
   description: Gestionnaire Python sur un hôte distinct. /v1 est le protocole de contrôle
     ; info.version suit la version publique commune. 202 confirme uniquement la persistance.
     Une répétition identique retourne 200 avec la même directive ; un contenu différent
@@ -779,7 +779,7 @@ components:
         apiVersion:
           type: integer
           title: Apiversion
-          default: 161
+          default: 162
         ready:
           type: boolean
           title: Ready
