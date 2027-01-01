@@ -2,7 +2,7 @@ openapi: 3.0.3
 # Internal SQL stock lifecycle/forgotten-Manny migration does not alter public stock representations.
 info:
   title: Von Neumann Game API
-  version: '162'
+  version: '163'
   description: >
     Authenticated endpoints are rate-limited per bearer token using a shared
     sliding window. Whenever the rate limiter is consulted and available,
@@ -390,7 +390,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiVersionResponse'
               example:
-                apiVersion: 162
+                apiVersion: 163
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
   /api/session:
@@ -1724,11 +1724,16 @@ paths:
       tags: [logbook]
       summary: List probe logbook pages
       description: >
-        Returns the owner's private and public summaries without content, sorted by probe-local
-        order. The default page size is 10 entries; use `limit` and `offset`
-        to retrieve more.
+        Owners must control the author probe and see all summaries without content.
+        Other players can read public summaries while their selected reader and the
+        author are in the same sector or share an active SCUT network. Access is
+        checked on every request after movement refresh. A destination grants no
+        access before arrival. If sharing is suspended on loss of contact with the
+        author's current default probe, an otherwise eligible reader gets an empty
+        list with total 0. Filtering precedes ordering, pagination and counting.
       parameters:
-        - $ref: '#/components/parameters/ProbeId'
+        - $ref: '#/components/parameters/LogbookAuthorId'
+        - $ref: '#/components/parameters/ReaderProbeId'
         - name: limit
           in: query
           required: false
@@ -1749,6 +1754,12 @@ paths:
       responses:
         '200':
           description: Probe logbook pages
+          headers:
+            Cache-Control:
+              description: Responses must not be stored or shared.
+              schema:
+                type: string
+                example: private, no-store
           content:
             application/json:
               schema:
@@ -1758,7 +1769,17 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
-          $ref: '#/components/responses/NotFound'
+          description: Journal or page unavailable, including an unauthorized reader or an unreachable foreign probe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The owner's probe is destroyed or trapped.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '422':
           description: Probe is owned but outside same-sector or same-SCUT reach
           content:
@@ -1770,7 +1791,7 @@ paths:
       summary: Create a probe logbook page
       description: >
         Owner only. Pages start private unless public is explicitly true.
-        Publication stores the author's choice. Other accounts cannot read this journal in this version.
+        Public pages are immediately visible to eligible readers while sharing is active.
       parameters:
         - $ref: '#/components/parameters/ProbeId'
       requestBody:
@@ -1813,14 +1834,25 @@ paths:
     get:
       tags: [logbook]
       summary: Get a probe logbook page
-      description: Owner only. Keep the strong ETag to guard a subsequent edit or publication with If-Match.
+      description: >
+        Owners can read any page on a controlled probe and keep the strong ETag
+        for a conditional PATCH. Other players can read a public page only when
+        the reader and author share a sector or an active SCUT network and sharing
+        is not suspended. Each direct link is checked again, just like the list.
+        Private, suspended, missing and incorrectly paired pages all return 404.
       parameters:
-        - $ref: '#/components/parameters/ProbeId'
+        - $ref: '#/components/parameters/LogbookAuthorId'
+        - $ref: '#/components/parameters/ReaderProbeId'
         - $ref: '#/components/parameters/LogbookPageId'
       responses:
         '200':
           description: Probe logbook page
           headers:
+            Cache-Control:
+              description: Responses must not be stored or shared.
+              schema:
+                type: string
+                example: private, no-store
             ETag:
               description: Strong validator for the returned page detail.
               schema:
@@ -1829,10 +1861,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProbeLogbookPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
-          $ref: '#/components/responses/NotFound'
+          description: Journal or page unavailable, including an unauthorized reader or an unreachable foreign probe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The owner's probe is destroyed or trapped.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '422':
           description: Probe is owned but outside same-sector or same-SCUT reach
           content:
@@ -6454,6 +6498,29 @@ components:
         type: integer
         minimum: 1
       example: 12
+    LogbookAuthorId:
+      name: probeId
+      in: path
+      required: true
+      description: Probe whose journal is being read.
+      schema:
+        type: integer
+        minimum: 1
+      example: 81
+    ReaderProbeId:
+      name: readerProbeId
+      in: query
+      required: false
+      description: >
+        Operational probe owned and controlled by the authenticated player.
+        Only omission selects their current default probe. No other probe is
+        tried if access fails. Repeat the same ID for pagination and detail.
+        Malformed IDs return 400. Selecting a reader cannot extend control over
+        an owned author probe or grant write access.
+      schema:
+        type: integer
+        minimum: 1
+      example: 42
     LogbookPageId:
       name: logbookPageId
       in: path
@@ -8034,8 +8101,12 @@ components:
           type: string
         public:
           type: boolean
-          description: Visibility selected by the owner, independent of temporary loss of contact.
+          description: Visibility selected by the owner. Always true when another player reads the page.
         sortOrder:
+          description: >
+            Original stored order for the owner. Other readers see a continuous
+            one-based rank among public pages in the same journal, ordered by
+            stored order, creation date and ID. List and detail use the same rank.
           type: integer
           minimum: 1
         createdAt:

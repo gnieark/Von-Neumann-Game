@@ -105,7 +105,7 @@ require_once __DIR__ . '/LogbookSharingFixture.php';
     $test->assertEquals(400, $api->handle('POST', $single, $alice, '{"public":true}')->status, 'public creation still requires text');
     $test->assertEquals(4, $pages->countByProbe($drone->id), 'failed creations insert nothing');
     $test->assertEquals($mixed->body, $read()->body, 'invalid updates leave the page intact');
-    foreach ([['GET', $plural], ['GET', $path], ['PATCH', $alternate], ['DELETE', $path], ['POST', $plural]] as [$method, $url]) {
+    foreach ([['PATCH', $alternate], ['DELETE', $path], ['POST', $plural]] as [$method, $url]) {
         $test->assertEquals(404, $api->handle($method, $url, $bob, json_encode($text))->status, "$method $url stays owner-only even on network B");
     }
 

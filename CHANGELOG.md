@@ -6,12 +6,15 @@ Toutes les modifications notables de Von Neumann Game seront documentées ici, a
 
 ### Added
 
+- API **v163** — Vous pouvez lire les pages publiques d’une autre sonde depuis le même secteur, même sans relais, ou via un réseau SCUT actif commun. Les GET du sommaire et du détail acceptent `readerProbeId`. Si vous l’omettez, votre sonde par défaut sert de lectrice. Une sonde explicitement choisie doit vous appartenir et rester pilotable. Les écritures restent réservées au propriétaire.
+- Chaque lecture réévalue le contact après actualisation des déplacements. Si la sonde de l’auteur perd le contact avec sa sonde par défaut et que la suspension est activée, les autres lecteurs à portée obtiennent un sommaire vide et un détail en `404`. Le partage reprend au rétablissement du contact. Les totaux et les rangs publics ne comptent que les pages publiques. Le propriétaire conserve son ordre d’origine.
 - API **v162** — Le propriétaire peut marquer une page du journal comme publique dès sa création ou modifier sa visibilité avec `public`. Une nouvelle page est privée par défaut. Un PATCH qui omet ce champ conserve la visibilité enregistrée. Les sommaires et les détails indiquent ce choix. La lecture par d’autres joueurs reste fermée dans cette version.
 - Les réponses de détail renvoient un `ETag` fort. Pour publier la version que vous avez relue, transmettez cet identifiant dans l’en-tête facultatif `If-Match` du PATCH. Si la page a changé, le serveur répond `412` et laisse la page intacte.
 - Le réglage `suspendLogbookSharingOnContactLoss` figure dans la liste de vos sondes. Vous pouvez le modifier avec `PATCH /api/probe/{probeId}` tant que vous pilotez la sonde. Hors de portée, une requête qui contient ce réglage est refusée en entier avec `422`, y compris un éventuel renommage ou changement de sonde par défaut.
 
 ### Changed
 
+- Le serveur peut calculer en une requête la visibilité des journaux pour un réseau SCUT ou pour les présences locales. Ce calcul interne tient compte du réseau de pilotage du drone, même s’il diffère du réseau consulté. Les réponses de l’API v163 restent inchangées.
 - Préparation du stockage des journaux partagés. Les pages existantes restent privées et la suspension du partage en cas de perte de contact est activée par défaut. Le sommaire ne charge plus le texte des pages.
 - Pour une base SQLite ou MariaDB existante, exécutez `php scripts/one-shot-scripts/migrate-logbook-sharing.php --dry-run` puis `php scripts/one-shot-scripts/migrate-logbook-sharing.php --apply` avant la mise à jour des processus PHP. Une nouvelle exécution conserve les choix enregistrés.
 

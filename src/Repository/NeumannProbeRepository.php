@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace VonNeumannGame\Repository;
 
 use PDO;
+use PDOStatement;
 use VonNeumannGame\Config\Config;
 use VonNeumannGame\Domain\NeumannProbe;
 use VonNeumannGame\Domain\ProbeDirection;
@@ -160,19 +161,41 @@ final class NeumannProbeRepository
      */
     public function findObservableCandidatesBySector(SectorCoordinates $sector): array
     {
+        $stmt = $this->observableCandidates($sector, 'p.*');
+        return array_map(fn(array $row): NeumannProbe => $this->hydrate($row), $stmt->fetchAll());
+    }
+
+    /**
+     * Read after movement refresh. Only the sensor service decides which candidates
+     * are observable. An incoming probe still communicates from its persisted sector.
+     *
+     * @return array<int, bool> public visibility by candidate id
+     */
+    public function localLogbookVisibility(SectorCoordinates $sector): array
+    {
+        $stmt = $this->observableCandidates($sector, 'p.id, ' . $this->publicLogbookSql(local: true));
+        $visibility = [];
+        while ($row = $stmt->fetch()) {
+            $visibility[(int) $row['id']] = (bool) $row['has_public_logbook'];
+        }
+        return $visibility;
+    }
+
+    private function observableCandidates(SectorCoordinates $sector, string $columns): PDOStatement
+    {
         // Match the generated column on MySQL and the partial index predicate on SQLite.
         $activeMovement = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
             ? 'active_probe_id IS NOT NULL'
             : "status IN ('preparing', 'accelerating', 'cruising', 'decelerating')";
 
         $stmt = $this->pdo->prepare(
-            "SELECT p.*
+            "SELECT $columns
              FROM neumann_probes p
              JOIN (
-                 SELECT id FROM neumann_probes
+                 SELECT id, sector_x, sector_y, sector_z FROM neumann_probes
                  WHERE sector_x = :current_x AND sector_y = :current_y AND sector_z = :current_z
                  UNION
-                 SELECT probe_id FROM probe_movements
+                 SELECT probe_id, target_x, target_y, target_z FROM probe_movements
                  WHERE $activeMovement
                    AND target_x = :target_x AND target_y = :target_y AND target_z = :target_z
              ) candidates ON candidates.id = p.id
@@ -187,7 +210,7 @@ final class NeumannProbeRepository
             'target_z' => $sector->getZ(),
         ]);
 
-        return array_map(fn(array $row): NeumannProbe => $this->hydrate($row), $stmt->fetchAll());
+        return $stmt;
     }
 
     /**
@@ -232,19 +255,81 @@ final class NeumannProbeRepository
      */
     public function findCoveredByScutNetworkId(int $networkId): array
     {
+        $stmt = $this->coveredProbes($networkId, 'p.*');
+        return array_map(fn(array $row): NeumannProbe => $this->hydrate($row), $stmt->fetchAll());
+    }
+
+    /**
+     * The caller must have checked the reader's access to this network.
+     * @return list<array{id:int, name:string, sector:SectorCoordinates, hasPublicLogbook:bool}>
+     */
+    public function findCoveredWithLogbookVisibility(int $networkId): array
+    {
+        $stmt = $this->coveredProbes(
+            $networkId,
+            'p.id, p.name, p.sector_x, p.sector_y, p.sector_z, ' . $this->publicLogbookSql(local: false),
+        );
+        $rows = [];
+        while ($row = $stmt->fetch()) {
+            $rows[] = [
+                'id' => (int) $row['id'],
+                'name' => $row['name'],
+                'sector' => new SectorCoordinates((int) $row['sector_x'], (int) $row['sector_y'], (int) $row['sector_z']),
+                'hasPublicLogbook' => (bool) $row['has_public_logbook'],
+            ];
+        }
+        return $rows;
+    }
+
+    private function coveredProbes(int $networkId, string $columns): PDOStatement
+    {
         $stmt = $this->pdo->prepare(
-            'SELECT DISTINCT neumann_probes.*
-             FROM neumann_probes
-             INNER JOIN scut_covered_sectors coverage
-                ON coverage.sector_x = neumann_probes.sector_x
-               AND coverage.sector_y = neumann_probes.sector_y
-               AND coverage.sector_z = neumann_probes.sector_z
-             WHERE coverage.scut_network_id = :network_id
-             ORDER BY neumann_probes.id ASC'
+            "SELECT $columns
+             FROM (
+                 SELECT DISTINCT c.sector_x, c.sector_y, c.sector_z
+                 FROM scut_covered_sectors c
+                 JOIN scut_relays r ON r.id = c.scut_relay_id AND r.network_id = c.scut_network_id AND r.status = 'on'
+                 WHERE c.scut_network_id = :network_id
+             ) sectors
+             JOIN neumann_probes p ON p.sector_x = sectors.sector_x
+                AND p.sector_y = sectors.sector_y AND p.sector_z = sectors.sector_z
+             ORDER BY p.id ASC"
         );
         $stmt->execute(['network_id' => $networkId]);
+        return $stmt;
+    }
 
-        return array_map(fn(array $row): NeumannProbe => $this->hydrate($row), $stmt->fetchAll());
+    /** CASE keeps the control-link lookup off the path for private or unrestricted journals. */
+    private function publicLogbookSql(bool $local): string
+    {
+        $terminal = "'" . ProbeStatus::Dead->value . "', '" . ProbeStatus::TrappedByBlackHole->value . "'";
+        $readerCheck = $local ? 'WHEN NOT (' . $this->contactSql('candidates') . ') THEN 0' : '';
+        $control = $this->contactSql('home');
+        return "CASE
+            WHEN p.status IN ($terminal) THEN 0
+            WHEN NOT EXISTS (SELECT 1 FROM probe_logbook_pages l WHERE l.probe_id = p.id AND l.public = 1) THEN 0
+            $readerCheck
+            WHEN p.suspend_logbook_sharing_on_contact_loss = 0 THEN 1
+            ELSE EXISTS (
+                SELECT 1 FROM players owner
+                WHERE owner.id = p.player_id AND (owner.default_probe_id = p.id OR EXISTS (
+                    SELECT 1 FROM neumann_probes home
+                    WHERE home.id = owner.default_probe_id AND home.player_id = owner.id
+                      AND home.status NOT IN ($terminal) AND ($control)
+                ))
+            )
+        END AS has_public_logbook";
+    }
+
+    /** INTERSECT compares sets of active network ids, including networks outside the displayed one. */
+    private function contactSql(string $other): string
+    {
+        $networks = static fn(string $probe): string =>
+            "SELECT c.scut_network_id FROM scut_covered_sectors c
+             JOIN scut_relays r ON r.id = c.scut_relay_id AND r.network_id = c.scut_network_id AND r.status = 'on'
+             WHERE c.sector_x = $probe.sector_x AND c.sector_y = $probe.sector_y AND c.sector_z = $probe.sector_z";
+        return "(p.sector_x = $other.sector_x AND p.sector_y = $other.sector_y AND p.sector_z = $other.sector_z)
+            OR EXISTS (" . $networks('p') . ' INTERSECT ' . $networks($other) . ')';
     }
 
     /**

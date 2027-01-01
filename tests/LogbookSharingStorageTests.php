@@ -85,6 +85,13 @@ foreach ([false, true] as $legacy) {
         $db->metrics->reset();
         $public = $pages->listByProbe(20, 1, 1, true);
         $assert(array_column($public, 'id') === [12] && $pages->countByProbe(20, true) === 2 && $db->metrics->queries === 2, 'filter precedes pagination and one matching count');
+        $assert($public[0]->sortOrder === 2 && $pages->findByIdForProbe(12, 20, true)->sortOrder === 2
+            && $pages->findByIdForProbe(12, 20)->sortOrder === 5, 'public ranks ignore private gaps without changing owner order');
+        $pages->update($pages->findByIdForProbe(39, 20), public: true);
+        $assert(array_column($pages->listByProbe(20, publicOnly: true), 'sortOrder', 'id') === [31 => 1, 39 => 2, 12 => 3]
+            && $pages->findByIdForProbe(39, 20, true)->sortOrder === 2 && $pages->findByIdForProbe(12, 20, true)->sortOrder === 3,
+            'detail ranks break ties by creation date then page ID');
+        $pages->update($pages->findByIdForProbe(39, 20), public: false);
         $assert($pages->findByIdForProbe(31, 20, true)?->content === '<b>Étoile</b>', 'detail retains literal HTML');
         $assert($pages->findByIdForProbe(39, 20, true) === null && $pages->findByIdForProbe(31, 10, true) === null, 'filtered detail excludes private pages and other probes');
 

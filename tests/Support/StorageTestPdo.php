@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 final class StorageSqlMetrics
 {
+    public ?Closure $onExecute = null;
     public int $queries=0;
     public int $rows=0;
     public int $maxParameters=0;
@@ -13,8 +14,11 @@ final class StorageSqlMetrics
 
 final class StorageCountingStatement extends PDOStatement
 {
-    protected function __construct(private StorageSqlMetrics $metrics) {}
+    protected function __construct(private StorageSqlMetrics $metrics, private int $connectionId) {}
     public function execute(?array $params=null):bool {
+        if ($this->metrics->onExecute !== null) {
+            ($this->metrics->onExecute)($this->connectionId, $this->queryString);
+        }
         $this->metrics->queries++;$this->metrics->maxParameters=max($this->metrics->maxParameters,count($params??[]));
         return parent::execute($params);
     }
@@ -31,7 +35,7 @@ final class StorageTestPdo extends PDO
 {
     public function __construct(private PDO $connection, private array $tables = []) {
         $this->metrics = new StorageSqlMetrics();
-        $connection->setAttribute(PDO::ATTR_STATEMENT_CLASS,[StorageCountingStatement::class,[$this->metrics]]);
+        $connection->setAttribute(PDO::ATTR_STATEMENT_CLASS,[StorageCountingStatement::class,[$this->metrics,spl_object_id($connection)]]);
     }
     public readonly StorageSqlMetrics $metrics;
     public ?\Closure $beforeCommit = null;

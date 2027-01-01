@@ -37,6 +37,7 @@ use VonNeumannGame\Repository\ProbeLogbookRepository;
 use VonNeumannGame\Repository\ProbeMessageRepository;
 use VonNeumannGame\Repository\VisitedSectorRepository;
 use VonNeumannGame\RateLimit\TokenRateLimiter;
+use VonNeumannGame\Service\LogbookReadService;
 use VonNeumannGame\Service\MannyActionException;
 use VonNeumannGame\Service\MannyService;
 use VonNeumannGame\Service\MissionService;
@@ -61,7 +62,7 @@ use VonNeumannGame\Sector\SectorGrid;
 final class ApiKernel
 {
     /** Bump when the public API contract changes. */
-    public const API_VERSION = 162;
+    public const API_VERSION = 163;
     private ?ApiRouter $router = null;
     private ?ForumApiController $forumController = null;
     private ?ProbeManniesApiController $probeManniesController = null;
@@ -227,11 +228,12 @@ final class ApiKernel
             ApiRoute::regex('#^/api/probe/(\d+)/messages/(\d+)/reply-to-expected-answers$#', ['POST'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute($ctx, fn(Player $player, NeumannProbe $probe): ApiResponse => $this->probeMessageExpectedReplyResponse($player, $probe, $ctx->intParam(1), $ctx->body), $ctx->intParam(0), ['POST'])),
             ApiRoute::regex('#^/api/probe/(\d+)/messages/(\d+)/read$#', ['PATCH'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute($ctx, fn(Player $player, NeumannProbe $probe): ApiResponse => $this->probeMessageReadResponse($player, $ctx->intParam(1), $probe), $ctx->intParam(0), ['PATCH'])),
             ApiRoute::regex('#^/api/probe/messages/(\d+)/read$#', ['PATCH'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedRoute($ctx->method, ['PATCH'], $ctx->headers, fn(Player $player): ApiResponse => $this->probeMessageReadResponse($player, $ctx->intParam(0)))),
-            ApiRoute::regex('#^/api/probe/(\d+)/logbook-pages?/(\d+)$#', ['GET', 'PATCH', 'DELETE'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute(
+            ApiRoute::regex('#^/api/probe/(\d+)/logbook-pages?/(\d+)$#', ['GET'], $this->logbookReadRoute(...)),
+            ApiRoute::regex('#^/api/probe/(\d+)/logbook-pages?/(\d+)$#', ['PATCH', 'DELETE'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute(
                 $ctx,
-                fn(Player $player, NeumannProbe $probe): ApiResponse => $this->probeLogbookPageResponse($ctx, $probe),
+                fn(Player $player, NeumannProbe $probe): ApiResponse => $this->probeLogbookPageWriteResponse($ctx, $probe),
                 $ctx->intParam(0),
-                ['GET', 'PATCH', 'DELETE'],
+                ['PATCH', 'DELETE'],
             )),
             ApiRoute::regex('#^/api/probe/(\d+)/alerts/(\d+)$#', ['PATCH', 'DELETE'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute(
                 $ctx,
@@ -330,15 +332,13 @@ final class ApiKernel
                 $ctx->intParam(0),
                 ['GET', 'POST'],
             )),
-            ApiRoute::regex('#^/api/probe/(\d+)/logbook-pages$#', ['GET', 'POST'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute(
+            ApiRoute::regex('#^/api/probe/(\d+)/logbook-pages$#', ['GET'], $this->logbookReadRoute(...)),
+            ApiRoute::regex('#^/api/probe/(\d+)/logbook-pages?$#', ['POST'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute(
                 $ctx,
-                fn(Player $player, NeumannProbe $probe): ApiResponse => $ctx->method === 'POST'
-                    ? $this->probeLogbookPageCreateResponse($ctx->body, $probe)
-                    : $this->probeLogbookPagesResponse($player, $ctx->query, $probe),
+                fn(Player $player, NeumannProbe $probe): ApiResponse => $this->probeLogbookPageCreateResponse($ctx->body, $probe),
                 $ctx->intParam(0),
-                ['GET', 'POST'],
+                ['POST'],
             )),
-            ApiRoute::regex('#^/api/probe/(\d+)/logbook-page$#', ['POST'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute($ctx, fn(Player $player, NeumannProbe $probe): ApiResponse => $this->probeLogbookPageCreateResponse($ctx->body, $probe), $ctx->intParam(0), ['POST'])),
             ApiRoute::regex('#^/api/probe/(\d+)/alerts/mark-all-read$#', ['POST'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute($ctx, fn(Player $player, NeumannProbe $probe): ApiResponse => $this->probeAlertsMarkAllReadResponse($player, $probe), $ctx->intParam(0), ['POST'])),
             ApiRoute::regex('#^/api/probe/(\d+)/alerts$#', ['GET', 'DELETE'], fn(ApiRouteContext $ctx): ApiResponse => $this->protectedProbeRoute(
                 $ctx,
@@ -2013,10 +2013,37 @@ final class ApiKernel
         return new ApiResponse(200, ['message' => $this->probeMessageArray($player, $this->messages->markRead($message))]);
     }
 
-    private function probeLogbookPagesResponse(Player $player, array $query, NeumannProbe $probe): ApiResponse
+    private function logbookReadRoute(ApiRouteContext $ctx): ApiResponse
     {
-        $probe = $this->movements->refreshProbeMovementState($probe);
-        $this->movements->ensureProbeOperational($probe);
+        $response = $this->errorHandledResponse(fn() => $this->protectedRoute(
+            $ctx->method,
+            ['GET'],
+            $ctx->headers,
+            fn(Player $player) => $this->logbookReadResponse($player, $ctx),
+        ));
+        return new ApiResponse($response->status, $response->body, [
+            'Cache-Control' => 'private, no-store',
+        ] + $response->headers);
+    }
+
+    private function logbookReadResponse(Player $player, ApiRouteContext $ctx): ApiResponse
+    {
+        $query = $ctx->query;
+        $readerId = null;
+        if (array_key_exists('readerProbeId', $query)) {
+            $value = $query['readerProbeId'];
+            if (!is_string($value) || !ctype_digit($value) || filter_var($value, FILTER_VALIDATE_INT) === false || (int) $value < 1) {
+                return ApiResponse::error(400, 'bad_request', 'readerProbeId must be a positive integer.');
+            }
+            $readerId = (int) $value;
+        }
+
+        $reader = new LogbookReadService($this->players, $this->probes, $this->movements, $this->scut, $this->logbook);
+        $authorId = $ctx->intParam(0);
+        if (isset($ctx->params[1])) {
+            return $this->logbookDetailResponse($reader->readPage($player, $authorId, $readerId, $ctx->intParam(1)));
+        }
+
         $limit = $this->messagePaginationParameter($query, 'limit', 10, 1, 100);
         if ($limit instanceof ApiResponse) {
             return $limit;
@@ -2026,8 +2053,7 @@ final class ApiKernel
             return $offset;
         }
 
-        $pages = $this->logbookRepository()->listByProbe($probe->id, $limit, $offset);
-        $total = $this->logbookRepository()->countByProbe($probe->id);
+        ['pages' => $pages, 'total' => $total] = $reader->listPages($player, $authorId, $readerId, $limit, $offset);
 
         return new ApiResponse(200, [
             'pages' => array_map($this->probeLogbookPageArray(...), $pages),
@@ -2041,16 +2067,10 @@ final class ApiKernel
         ]);
     }
 
-    private function probeLogbookPageResponse(ApiRouteContext $ctx, NeumannProbe $probe): ApiResponse
+    private function probeLogbookPageWriteResponse(ApiRouteContext $ctx, NeumannProbe $probe): ApiResponse
     {
         $this->movements->ensureProbeOperational($probe);
         $pageId = $ctx->intParam(1);
-        if ($ctx->method === 'GET') {
-            $page = $this->logbookRepository()->findByIdForProbe($pageId, $probe->id);
-            return $page === null
-                ? ApiResponse::error(404, 'not_found', 'Logbook page not found.')
-                : $this->logbookDetailResponse($page);
-        }
 
         // All page writers take this lock before reading the version they will change.
         return $this->probes->withProbeLock($probe->id, function () use ($ctx, $probe, $pageId): ApiResponse {

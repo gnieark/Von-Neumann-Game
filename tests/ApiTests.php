@@ -4839,7 +4839,7 @@ $test->assertEquals(404, $missingDefaultProbe->status, 'PATCH /api/probe/{probeI
 
 $apiVersion = $kernel->handle('GET', '/api/version');
 $test->assertEquals(200, $apiVersion->status, 'GET /api/version is public');
-$test->assertEquals(162, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
+$test->assertEquals(163, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
 $alertProperties = $openApiDocument['components']['schemas']['ProbeDamageWarning']['properties'];
 $test->assert(in_array('scut_network_merged', $alertProperties['type']['enum'], true), 'OpenAPI declares the SCUT network merge alert');
 $test->assert(in_array('scut_merge', $alertProperties['phase']['enum'], true), 'OpenAPI declares the SCUT network merge phase');
@@ -6020,6 +6020,8 @@ $test->assertEquals([(string) $token, (string) $token], $queuedRateLimiter->toke
 
 // Exercise real error routes, then failures injected into an authenticated handler.
 $quotaErrorCases = [
+    ['GET', '/api/probe/999999999/logbook-pages', null, 404],
+    ['GET', '/api/probe/999999999/logbook-page/1', null, 404],
     ['POST', '/api/probe/move', '{}', 400],
     ['PATCH', '/api/probe/0', '{}', 404],
     ['GET', '/api/others', null, 403],
@@ -12688,6 +12690,8 @@ require __DIR__ . '/Support/DetachedContainerMannyTests.php';
 require __DIR__ . '/Support/MiningDeliveryRangeTests.php';
 require __DIR__ . '/Support/ScutMergeApiTests.php';
 require __DIR__ . '/Support/LogbookSharingApiTests.php';
+require __DIR__ . '/Support/LogbookReadApiTests.php';
+require __DIR__ . '/Support/LogbookVisibilityTests.php';
 require __DIR__ . '/Support/DormantContainerTests.php';
 require __DIR__ . '/Support/TransferLoadPlannerTests.php';
 require __DIR__ . '/Support/ReliquaryApiTests.php';

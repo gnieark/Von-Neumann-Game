@@ -38,8 +38,14 @@ final class ProbeLogbookRepository
 
     public function findByIdForProbe(int $id, int $probeId, bool $publicOnly = false): ?ProbeLogbookPage
     {
+        // Compute the rank in the same snapshot as the public detail, including ties.
+        $rank = $publicOnly ? ',
+            (SELECT COUNT(*) FROM probe_logbook_pages earlier
+             WHERE earlier.probe_id = p.probe_id AND earlier.public = 1
+               AND (earlier.sort_order, earlier.created_at, earlier.id) < (p.sort_order, p.created_at, p.id)
+            ) + 1 AS public_rank' : '';
         $stmt = $this->pdo->prepare(
-            'SELECT ' . self::SUMMARY_COLUMNS . ', content FROM probe_logbook_pages
+            'SELECT ' . self::SUMMARY_COLUMNS . ', content' . $rank . ' FROM probe_logbook_pages p
              WHERE id = :id AND ' . $this->probeFilter($publicOnly)
         );
         $stmt->execute([
@@ -48,7 +54,13 @@ final class ProbeLogbookRepository
         ]);
         $row = $stmt->fetch();
 
-        return $row ? new ProbeLogbookPage(...$this->metadata($row), content: (string) $row['content']) : null;
+        if (!$row) {
+            return null;
+        }
+        if ($publicOnly) {
+            $row['sort_order'] = $row['public_rank'];
+        }
+        return new ProbeLogbookPage(...$this->metadata($row), content: (string) $row['content']);
     }
 
     /**
@@ -67,7 +79,14 @@ final class ProbeLogbookRepository
         $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
         $stmt->execute();
 
-        return array_map(fn(array $row): ProbeLogbookPageSummary => new ProbeLogbookPageSummary(...$this->metadata($row)), $stmt->fetchAll());
+        $pages = [];
+        foreach ($stmt->fetchAll() as $position => $row) {
+            if ($publicOnly) {
+                $row['sort_order'] = $offset + $position + 1;
+            }
+            $pages[] = new ProbeLogbookPageSummary(...$this->metadata($row));
+        }
+        return $pages;
     }
 
     public function countByProbe(int $probeId, bool $publicOnly = false): int

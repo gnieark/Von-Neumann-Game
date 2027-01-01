@@ -1,6 +1,7 @@
 AGENTS.md
 /config/database.json
 /config/redis.json
+/config/smtp.json
 /config/others-control-api.json
 # Composer
 /vendor/
@@ -25,6 +26,13 @@ AGENTS.md
 /config/*-local.json
 /config/*.local.json
 /scripts/others_control/config.json
+/scripts/others_control/config.toml
+/scripts/others_control/manager.toml
+/scripts/others_control/secrets.key
+/scripts/others_control/api-token
+/scripts/others_control/.venv/
+/scripts/others_control/build/
+/scripts/others_control/*.egg-info/
 
 # Logs and cache
 /scripts/others_control/logs/

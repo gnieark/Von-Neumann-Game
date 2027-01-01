@@ -14,7 +14,7 @@ use VonNeumannGame\Service\ScutNetworkService;
 
 final class LogbookSharingFixture
 {
-    /** Alice on A, her drone on A and B, Bob on B. */
+    /** Alice on A, her drone on A and B, Bob on B, Chloé and David together outside both networks. */
     public static function api(string $root): array
     {
         mkdir("$root/config", 0700, true);
@@ -33,21 +33,25 @@ final class LogbookSharingFixture
             $scut->turnOnRelay($scut->createOffRelay($center->add($offset, 0, 0))->id, $name);
         }
         $ships = $headers = [];
-        foreach (['Alice' => -16, 'Bob' => 16] as $name => $offset) {
+        foreach (['Alice' => -16, 'Bob' => 16, 'Chloe' => 50, 'David' => 50] as $name => $offset) {
             $player = $players->createPlayer($name, null, homeSector: $center->add($offset, 0, 0));
             $ships[$name] = $probes->createForPlayer($player->id, $name, $player->homeSector);
             $headers[$name] = ['Authorization' => 'Bearer ' . $auth->createSessionForPlayer($player)['token']];
         }
         $ships['drone'] = $probes->createForPlayer($ships['Alice']->playerId, 'Drone', $center);
-        return [$factory->apiKernel($db), $db, $ships, $headers];
+        return [$factory->apiKernel($db), $db, $ships, $headers, $scut];
     }
 
     /** Keep foreign keys active and isolate each run, including on the development MariaDB. */
-    public static function withSchema(PDO $connection, bool $legacy, callable $test): void
+    public static function withSchema(PDO $connection, bool $legacy, callable $test, bool $withScut = false): void
     {
         $prefix = 'logbook_test_' . bin2hex(random_bytes(6)) . '_';
         $tables = [];
-        foreach (['sector_effect_locks', 'players', 'neumann_probes', 'probe_operation_gates', 'probe_logbook_pages'] as $name) {
+        $names = ['sector_effect_locks', 'players', 'neumann_probes', 'probe_operation_gates', 'probe_logbook_pages'];
+        if ($withScut) {
+            array_push($names, 'probe_movements', 'scut_networks', 'scut_relays', 'scut_covered_sectors');
+        }
+        foreach ($names as $name) {
             $tables[$name] = $prefix . $name;
         }
         $db = new StorageTestPdo($connection, $tables);
@@ -55,7 +59,7 @@ final class LogbookSharingFixture
         $statements = (new ReflectionMethod($schema, 'statements'))->invoke($schema);
         try {
             foreach ($statements as $sql) {
-                if (!preg_match('/^(?:CREATE TABLE IF NOT EXISTS |CREATE INDEX IF NOT EXISTS \w+ ON )(\w+)/', $sql, $match)
+                if (!preg_match('/^(?:CREATE TABLE IF NOT EXISTS |CREATE (?:UNIQUE )?INDEX IF NOT EXISTS \w+ ON )(\w+)/', $sql, $match)
                     || !isset($tables[$match[1]])) {
                     continue;
                 }
