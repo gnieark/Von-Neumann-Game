@@ -462,6 +462,11 @@ async function refreshProbeSelector(data) {
     return data;
 }
 
+function logbookHref(authorId, readerId, from) {
+    const query = new URLSearchParams({readerProbeId: readerId, from: from === "sensors" ? "sensors" : "scut"});
+    return "/logbook/" + encodeURIComponent(authorId) + "?" + query;
+}
+
 function routeHrefForProbe(baseHref, probeId) {
     if (!probeId) {
         return routeBaseHref(baseHref);
@@ -633,6 +638,11 @@ async function bindProbeSelector() {
 
     select.addEventListener("change", () => {
         const nextProbeId = select.value || "";
+        const reader = document.getElementById("logbook-reader");
+        if (reader) {
+            window.location.assign(logbookHref(reader.dataset.author, nextProbeId, reader.querySelector("[name=from]").value));
+            return;
+        }
         const defaultProbeId = select.dataset.defaultProbeId || "";
         const route = currentRouteParts();
         const explicitProbeId = nextProbeId && String(nextProbeId) !== String(defaultProbeId) ? nextProbeId : "";
@@ -873,6 +883,7 @@ window.VNG = {
     labels,
     loadI18n,
     loadProbeList,
+    logbookHref,
     metricHtml,
     nextRefreshDelay,
     numberValue,

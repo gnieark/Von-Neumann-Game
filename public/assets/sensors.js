@@ -4,6 +4,7 @@
     let loadInProgress = false;
     let currentProbeSectorRelative = null;
     let currentScanTarget = null;
+    let readerProbeId = null;
     let neighborScanRunId = 0;
     let neighborScanInProgress = false;
     const visitedHistoryState = {
@@ -829,17 +830,19 @@
 
     function sectorProbeObjects(sector) {
         const probes = (Array.isArray(sector && sector.probes) ? sector.probes : [])
-            .filter((probe) => !(probe && probe.owned));
+            .filter((probe) => probe && !probe.owned);
 
-        return probes.map((probe, index) => ({
-            "id": "probe-" + String(probe && probe.id ? probe.id : index),
+        return probes.map(probe => ({
+            "id": "probe-" + probe.id,
+            "probeId": probe.id,
+            "hasPublicLogbook": probe.hasPublicLogbook === true,
             "type": "probe",
-            "name": probe && probe.name ? probe.name : tr("unknownProbe", "Unknown probe"),
+            "name": probe.name || tr("unknownProbe", "Unknown probe"),
             "estimated": false,
             "summary": "Another probe is present in this sector.",
             "dangerLevel": "low",
-            "status": probe && probe.status ? probe.status : "idle",
-            "moving": Boolean(probe && probe.moving),
+            "status": probe.status || "idle",
+            "moving": Boolean(probe.moving),
         }));
     }
 
@@ -1196,12 +1199,16 @@
                     : "");
         }
         if (object.type === "probe") {
+            const link = object.hasPublicLogbook && readerProbeId
+                ? '<a class="logbook-link" href="' + window.VNG.escapeHtml(window.VNG.logbookHref(object.probeId, readerProbeId, "sensors"))
+                    + '">' + window.VNG.escapeHtml(tr("logbookRead", "Read logbook")) + '</a>'
+                : "";
             return "<p>" + window.VNG.escapeHtml(
                 [
                     object.name || tr("unknownProbe", "Unknown probe"),
                     tr("status", "Status") + ": " + probeStatusLabel(object.status),
                 ].filter(Boolean).join(" - ")
-            ) + "</p>";
+            ) + "</p>" + link;
         }
         if (["ship", "large_ship"].includes(object.observedClass)) {
             return "<p>" + window.VNG.escapeHtml(
@@ -1817,6 +1824,7 @@
 
         withVng(async () => {
             i18n = await window.VNG.loadI18n();
+            readerProbeId = window.VNG.selectedProbeId() || (await window.VNG.loadProbeList()).defaultProbeId;
             bindPage();
             applySectorScanButtonState();
             loadCurrentSector();

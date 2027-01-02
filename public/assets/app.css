@@ -1422,6 +1422,117 @@ button.account-menu-item {
     white-space: pre-wrap;
 }
 
+.logbook-link {
+    color: #afe0e7;
+    text-underline-offset: .2em;
+}
+
+#logbook-reader .panel-heading > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+#logbook-reader h2 {
+    margin: 12px 0 0;
+}
+
+#logbook-author {
+    display: block;
+    color: var(--cold);
+    font-size: 1.1rem;
+}
+
+#logbook-status {
+    padding-bottom: 12px;
+    border-bottom: 1px solid rgba(99, 150, 115, .34);
+}
+
+#logbook-layout:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(180px, 30%) minmax(0, 1fr);
+    gap: 20px;
+}
+
+#logbook-index h3,
+#logbook-title {
+    margin: 0;
+}
+
+#logbook-pages {
+    list-style: none;
+    margin: 12px 0;
+    padding: 0;
+}
+
+#logbook-pages button {
+    width: 100%;
+    text-align: left;
+    overflow-wrap: anywhere;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 8px 10px;
+    background: transparent;
+}
+
+#logbook-pages button:hover,
+#logbook-pages button[aria-current] {
+    background: rgba(143, 182, 189, .13);
+    color: #cfff75;
+}
+
+#logbook-pages button[aria-current] {
+    border-left: 3px solid currentColor;
+    font-weight: bold;
+}
+
+.logbook-controls,
+.logbook-dates {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 12px;
+    font-size: .9rem;
+    color: #b6c1c4;
+}
+
+.logbook-dates {
+    flex-wrap: wrap;
+    font-weight: normal;
+    font-size: .8rem;
+}
+
+#logbook-detail .sector-summary {
+    border-top: 1px solid rgba(99, 150, 115, .34);
+    padding-top: 14px;
+}
+
+#logbook-title {
+    scroll-margin-top: 90px;
+}
+
+.logbook-public {
+    border: 1px solid currentColor;
+    border-radius: 3px;
+    padding: 2px 8px;
+    font-size: .84rem;
+}
+
+#logbook-to-index {
+    display: none;
+}
+
+@media (max-width: 850px) {
+    #logbook-layout:not([hidden]) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    #logbook-to-index {
+        display: block;
+        margin-bottom: 10px;
+    }
+}
+
 .probe-logbook-form {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

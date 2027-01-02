@@ -1,0 +1,42 @@
+<article id="logbook-reader" class="data-panel active" data-author="{{author}}" data-reader="{{reader}}" data-initial="{{initial}}">
+    <input type="hidden" form="language-form" name="readerProbeId" value="{{reader}}">
+    <input type="hidden" form="language-form" name="from" value="{{origin}}">
+    <div class="panel-heading">
+        <div>
+            <a class="logbook-link" href="/{{origin}}/{{reader}}">‹ {{returnLabel}}</a>
+            <h2>{{t.logbookEmptyTitle}} <span id="logbook-author"></span></h2>
+        </div>
+        <button id="logbook-refresh" class="icon-button" type="button" title="{{t.refresh}}" aria-label="{{t.refresh}}">&#10227;</button>
+    </div>
+    <p id="logbook-status" class="sector-context" role="status">{{t.logbookLoading}}</p>
+    <div id="logbook-layout" hidden>
+        <nav id="logbook-index" aria-labelledby="logbook-index-title">
+            <h3 id="logbook-index-title">{{t.logbookContents}}</h3>
+            <ol id="logbook-pages"></ol>
+            <div class="logbook-controls">
+                <button id="logbook-earlier" type="button" class="icon-button" aria-label="{{t.logbookEarlier}}" title="{{t.logbookEarlier}}">‹</button>
+                <span id="logbook-range"></span>
+                <button id="logbook-later" type="button" class="icon-button" aria-label="{{t.logbookLater}}" title="{{t.logbookLater}}">›</button>
+            </div>
+        </nav>
+        <section id="logbook-detail" aria-labelledby="logbook-title" hidden>
+            <button type="button" id="logbook-to-index">↑ {{t.logbookContents}}</button>
+            <header class="sector-summary">
+                <div class="probe-logbook-caption">
+                    <h3 id="logbook-title" tabindex="-1"></h3>
+                    <span class="logbook-public">{{t.logbookPublic}}</span>
+                </div>
+                <div class="logbook-dates">
+                    <span>{{t.logbookCreatedOn}} <time id="logbook-created"></time></span>
+                    <span>{{t.logbookUpdatedOn}} <time id="logbook-updated"></time></span>
+                </div>
+            </header>
+            <div id="logbook-text" class="probe-logbook-content probe-logbook-page-content"></div>
+            <div class="logbook-controls">
+                <button id="logbook-prev" type="button" class="icon-button" aria-label="{{t.logbookPreviousPage}}" title="{{t.logbookPreviousPage}}">‹</button>
+                <span id="logbook-position"></span>
+                <button id="logbook-next" type="button" class="icon-button" aria-label="{{t.logbookNextPage}}" title="{{t.logbookNextPage}}">›</button>
+            </div>
+        </section>
+    </div>
+</article>

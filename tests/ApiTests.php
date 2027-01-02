@@ -1017,6 +1017,7 @@ $test->assert(is_string($sectorPointCloudScript) && str_contains($sectorPointClo
 $test->assert(is_string($sectorPointCloudScript) && str_contains($sectorPointCloudScript, 'sector-point-clouds-threejs-editor.json'), 'Three.js sector point-cloud CLI writes an editor-importable scene');
 $test->assert(is_string($sectorPointCloudScript) && str_contains($sectorPointCloudScript, "'type' => 'Points'"), 'Three.js sector point-cloud CLI exports Points objects for the editor');
 $test->assert(is_string($frontIndex) && str_contains($frontIndex, "'uriPattern' => '#^/scut(?:/\\d+)?$#'"), 'front routes expose the SCUT Network page with optional probe id');
+$test->assert(str_contains($frontIndex, "'uriPattern' => '#^/logbook/([1-9]\\d*)$#'") && str_contains($frontIndex, "'routeClass' => 'FrontRouteLogbook'"), 'front routes expose the logbook by author id');
 $test->assert(is_string($frontIndex) && str_contains($frontIndex, "'name'  => 'SCUT'"), 'SCUT route keeps the requested short nav title');
 $test->assert(is_string($scutRoute) && str_contains($scutRoute, '/assets/scut.js'), 'SCUT front route loads the SCUT page script');
 $test->assert(is_string($scutRoute) && str_contains($scutRoute, 'Subspace Communications Universal Transceiver'), 'SCUT route uses the expanded page title');
@@ -1032,7 +1033,7 @@ $test->assert(is_string($mainScript) && str_contains($mainScript, 'function rout
 $test->assert(is_string($mainScript) && str_contains($mainScript, 'probeSelectorUnreachableLabel'), 'main JS labels unreachable probes in the active-probe selector');
 $test->assert(is_string($mainScript) && str_contains($mainScript, 'renderUnreachableProbeTelemetry'), 'main JS renders limited telemetry for probes outside SCUT reach');
 $test->assert(is_string($mainScript) && str_contains($mainScript, 'probe && probe.owned'), 'main JS ignores owned probes for current-sector probe alerts');
-$test->assert(is_string($sensorsScript) && str_contains($sensorsScript, 'probe && probe.owned'), 'sensors JS ignores owned probes for sector probe presence objects');
+$test->assert(is_string($sensorsScript) && str_contains($sensorsScript, 'probe && !probe.owned'), 'sensors JS ignores owned probes for sector probe presence objects');
 $test->assert(is_string($sensorsScript) && str_contains($sensorsScript, 'function selectedProbeSectorDistance'), 'sensors JS resolves the sector context distance from the selected probe');
 $test->assert(is_string($sensorsScript) && str_contains($sensorsScript, 'Number(entry.probeId) === selectedProbeId'), 'sensors JS reads the selected probe distance from sector distances');
 $test->assert(is_string($sensorsScript) && str_contains($sensorsScript, 'function objectSummaryLabel'), 'sensors JS centralizes sector object summary rendering');
@@ -1057,7 +1058,7 @@ $test->assert(is_string($scutScript) && str_contains($scutScript, 'probeApiPath(
 $test->assert(is_string($scutScript) && str_contains($scutScript, 'probeApiPath("/scut-network/"'), 'SCUT page reads selected probe network details');
 $test->assert(is_string($scutScript) && str_contains($scutScript, 'probeApiPath("/probe-improvements-available")'), 'SCUT page loads known blueprints for sharing');
 $test->assert(is_string($scutScript) && str_contains($scutScript, 'window.VNG.loadProbeList()'), 'SCUT page loads owned probes before presenting share recipients');
-$test->assert(is_string($scutScript) && str_contains($scutScript, '!ownedProbeIds.has(String(probe.id))'), 'SCUT blueprint sharing excludes every probe owned by the sender');
+$test->assert(is_string($scutScript) && str_contains($scutScript, '!state.ownedProbes.has(probe.id)'), 'SCUT blueprint sharing excludes every probe owned by the sender');
 $test->assert(is_string($scutScript) && str_contains($scutScript, '"/probe-improvement-blueprints/" + encodeURIComponent(improvementId) + "/share"'), 'SCUT blueprint sharing calls the selected-probe share endpoint');
 $test->assert(is_string($scutScript) && str_contains($scutScript, 'JSON.stringify({"recipientProbeId": recipientProbeId})'), 'SCUT blueprint sharing sends the selected recipient probe id');
 $test->assert(is_string($scutScript) && str_contains($scutScript, 'data.alreadyKnown === true'), 'SCUT blueprint sharing reports idempotent replays');

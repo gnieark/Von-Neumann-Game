@@ -6,6 +6,7 @@ Toutes les modifications notables de Von Neumann Game seront documentées ici, a
 
 ### Added
 
+- Depuis SCUT et les Capteurs, vous pouvez lire les pages publiques des journaux accessibles à votre sonde. Le sommaire, la lecture et le lien de retour conservent la sonde choisie. Dans SCUT, vous pouvez aussi accéder à la gestion de vos propres journaux.
 - Sur la page Sonde, vous pouvez publier une page de votre journal après relecture, la rendre privée pendant la saisie et choisir si le partage doit se suspendre en cas de perte de contact. Les nouvelles pages restent privées. Si un autre onglet modifie la page, vous pouvez comparer votre brouillon à la version enregistrée.
 - API **v164** — Les réponses SCUT et Capteurs indiquent désormais `hasPublicLogbook` pour chaque sonde déjà visible, avec la sonde par défaut ou celle choisie dans l’URL. Ce booléen indique si vous pouvez lire au moins une page publique depuis cette sonde. Il tient compte des suspensions de partage et n’accorde aucun accès anticipé à une sonde en approche.
 

@@ -14,7 +14,7 @@ require_once __DIR__ . '/../vendor/autoload.php';
 
 const SESSION_COOKIE = 'vn_session';
 const LANGUAGE_COOKIE = 'vn_lang';
-const ASSET_VERSION = '20270102-logbook-sharing';
+const ASSET_VERSION = '20270102-logbook-reader';
 
 $projectRoot = dirname(__DIR__);
 $factory = new AppFactory($projectRoot);
@@ -117,6 +117,12 @@ if ($routePath !== '/i18n' && isset($_GET['lang']) && in_array((string) $_GET['l
         'httponly' => true,
         'samesite' => 'Lax',
     ]);
+    if (preg_match('#^/logbook/[1-9]\d*$#', $routePath)) {
+        $context = array_intersect_key($_GET, ['readerProbeId' => true, 'from' => true]);
+        if ($context) {
+            $routePath .= '?' . http_build_query($context);
+        }
+    }
     header('Location: ' . ($routePath === '' ? '/' : $routePath), true, 303);
     return;
 }
@@ -275,6 +281,16 @@ $availableroutes = [
         'displayOnMainMenu' => true,
         'displayOnFooter' => false,
     ],
+    "Logbook" => [
+        'name' => translatedRouteName($translator, 'logbookEmptyTitle'),
+        'methods' => ['GET', 'HEAD'],
+        'needAuth' => true,
+        'uriPattern' => '#^/logbook/([1-9]\d*)$#',
+        'linkUri' => '/logbook',
+        'routeClass' => 'FrontRouteLogbook',
+        'displayOnMainMenu' => false,
+        'displayOnFooter' => false,
+    ],
     "Messaging" => [
         'name'  => translatedRouteName($translator, 'tabMessages'),
         'methods' => ['GET','HEAD'],
@@ -307,5 +323,5 @@ $availableroutes = [
     ]
 
 ];
-$route = FrontRouteFactory::getRoute($availableroutes, $method, $routePath, $bearer, $language);
+$route = FrontRouteFactory::getRoute($availableroutes, $method, $routePath, $bearer, $language, query: $_GET);
 $route->handle($method, $routePath, $bearer, $language);

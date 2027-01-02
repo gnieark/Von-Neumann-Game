@@ -6,7 +6,8 @@
         "selectedNetworkId": "",
         "network": null,
         "blueprints": [],
-        "ownedProbeIds": [],
+        "ownedProbes": new Map(),
+        "readerId": null,
         "sharePending": false,
     };
 
@@ -123,10 +124,9 @@
     }
 
     function blueprintShareRecipients() {
-        const ownedProbeIds = new Set((Array.isArray(state.ownedProbeIds) ? state.ownedProbeIds : []).map(String));
         const probes = Array.isArray(state.network && state.network.probes) ? state.network.probes : [];
 
-        return probes.filter((probe) => probe && probe.id && !ownedProbeIds.has(String(probe.id)));
+        return probes.filter((probe) => probe && probe.id && !state.ownedProbes.has(probe.id));
     }
 
     function renderBlueprintShareForm() {
@@ -187,6 +187,23 @@
         }
     }
 
+    function journalLink(probe) {
+        const own = state.ownedProbes.get(probe.id);
+        if (own) {
+            if (!own.isReachable || ["dead", "trapped_by_black_hole"].includes(own.status)) {
+                return "";
+            }
+            return '<a class="logbook-link" href="/' + encodeURIComponent(own.id) + '#probe-logbook">'
+                + window.VNG.escapeHtml(tr("logbookManage", "Manage my logbook")) + '</a>';
+        }
+        if (probe.hasPublicLogbook !== true || !state.readerId) {
+            return "";
+        }
+        const href = window.VNG.logbookHref(probe.id, state.readerId, "scut");
+        return '<a class="logbook-link" href="' + window.VNG.escapeHtml(href) + '">'
+            + window.VNG.escapeHtml(tr("logbookRead", "Read logbook")) + '</a>';
+    }
+
     function renderProbes() {
         const list = document.getElementById("scut-probes-list");
         const empty = document.getElementById("scut-probes-empty");
@@ -205,6 +222,7 @@
                 + "<div class=\"scut-entry-meta\">"
                     + "<span>ID " + window.VNG.escapeHtml(probe.id || "-") + "</span>"
                     + "<span>" + window.VNG.escapeHtml(tr("messageSector", "Sector")) + " " + window.VNG.escapeHtml(window.VNG.coordinate(sector)) + "</span>"
+                    + journalLink(probe)
                 + "</div>"
             + "</article>";
         }).join("");
@@ -265,9 +283,8 @@
                 window.VNG.loadProbeList(),
             ]);
             state.blueprints = Array.isArray(blueprintData && blueprintData.improvements) ? blueprintData.improvements : [];
-            state.ownedProbeIds = Array.isArray(ownedProbeData && ownedProbeData.probes)
-                ? ownedProbeData.probes.map((probe) => probe && probe.id).filter(Boolean)
-                : [];
+            state.readerId = window.VNG.selectedProbeId() || ownedProbeData.defaultProbeId;
+            state.ownedProbes = new Map(ownedProbeData.probes.map(probe => [probe.id, probe]));
             const networks = Array.isArray(sectorData && sectorData.sector && sectorData.sector.scutNetworks)
                 ? sectorData.sector.scutNetworks
                 : [];

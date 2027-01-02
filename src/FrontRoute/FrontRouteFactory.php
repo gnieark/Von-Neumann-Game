@@ -14,7 +14,7 @@ class FrontRouteFactory{
     */
   
 
-    static public function getRoute(array $availableRoutes, string $method, string $routePath, ?string $bearer, string $language, ?string $projectRoot = null): FrontRoute
+    static public function getRoute(array $availableRoutes, string $method, string $routePath, ?string $bearer, string $language, ?string $projectRoot = null, array $query = []): FrontRoute
     {
         $projectRoot ??= dirname(__DIR__, 2);
 
@@ -26,8 +26,14 @@ class FrontRouteFactory{
                     $routeClass = __NAMESPACE__ . '\\' . $routeClass;
                 }
 
-                $frontRoute = new $routeClass();
-                $selectedProbeId = self::selectedProbeIdFromPath($routePath);
+                if ($routeClass === FrontRouteLogbook::class) {
+                    // The path identifies the author, never the reader.
+                    $frontRoute = new FrontRouteLogbook($projectRoot, $query);
+                    $selectedProbeId = $frontRoute->readerId();
+                } else {
+                    $frontRoute = new $routeClass();
+                    $selectedProbeId = self::selectedProbeIdFromPath($routePath);
+                }
                 $frontRoute->configureRequestContext($routePath, $selectedProbeId);
                 self::addMenuItems($frontRoute, $availableRoutes, $route, $projectRoot, $selectedProbeId);
 
