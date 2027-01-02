@@ -15,18 +15,21 @@ require __DIR__ . '/../vendor/autoload.php';
 require __DIR__ . '/Support/StorageTestPdo.php';
 require __DIR__ . '/Support/LogbookSharingFixture.php';
 
-if ($argc === 1) {
+$http = in_array('--http', $argv, true);
+$reference = in_array('--reference', $argv, true);
+$args = array_values(array_diff(array_slice($argv, 1), ['--http', '--reference']));
+if ($args === []) {
     $connection = new PDO('sqlite::memory:', options: [PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
     $connection->exec('PRAGMA foreign_keys=ON');
-} elseif ($argc === 2 && str_starts_with($argv[1], '--mysql-config=')) {
-    $config = DatabaseConfig::fromFile(substr($argv[1], 15));
+} elseif (count($args) === 1 && str_starts_with($args[0], '--mysql-config=')) {
+    $config = DatabaseConfig::fromFile(substr($args[0], 15));
     if ($config->driver !== 'mysql') {
         throw new InvalidArgumentException('Expected a MariaDB configuration.');
     }
     $connection = (new DatabaseConnectionFactory($config, dirname(__DIR__)))->create();
     $connection->exec('SET SESSION query_cache_type = OFF');
 } else {
-    throw new InvalidArgumentException('Usage: php tests/BenchmarkLogbookVisibility.php [--mysql-config=PATH]');
+    throw new InvalidArgumentException('Usage: php tests/BenchmarkLogbookVisibility.php [--http [--reference]] [--mysql-config=PATH]');
 }
 
 function verify(bool $condition, string $message): void
@@ -57,11 +60,12 @@ function seedCoverage(PDO $db): void
 }
 
 /** All N drones are local and on A+B. Their default probes are outside B. */
-function seedJournals(PDO $db, int $n, int $owners, int $pages): array
+function seedJournals(StorageTestPdo $db, int $n, int $owners, int $pages): array
 {
+    // Reserve id 10001 for the authenticated reader across HTTP runs.
     $db->exec('DELETE FROM probe_logbook_pages');
-    $db->exec('DELETE FROM neumann_probes');
-    $db->exec('DELETE FROM players');
+    $db->exec('DELETE FROM neumann_probes WHERE id < 10001');
+    $db->exec('DELETE FROM players WHERE id < 10001');
     $players = $probes = $expected = [];
     for ($i = 1; $i <= $owners; ++$i) {
         $home = $n + $i;
@@ -105,7 +109,7 @@ function measure(StorageTestPdo $db, int $pdoId, int $n, callable $read, callabl
         $ms = (hrtime(true) - $start) / 1e6;
         $peak = memory_get_peak_usage() - $base;
         verify($db->metrics->queries === 1 && $db->metrics->rows === $n, 'Expected one execution and N rows');
-        verify($db->metrics->maxParameters <= 6 && array_keys($connections) === [$pdoId], 'Unexpected bindings or connection');
+        verify($db->metrics->maxParameters <= 8 && array_keys($connections) === [$pdoId], 'Unexpected bindings or connection');
         $check($rows);
         unset($rows);
         if ($i > 0) {
@@ -142,7 +146,7 @@ function explain(PDO $db, string $name, string $sql, array $params): void
 }
 
 echo $connection->getAttribute(PDO::ATTR_SERVER_VERSION) . "\n";
-LogbookSharingFixture::withSchema($connection, false, static function (StorageTestPdo $db) use ($connection): void {
+LogbookSharingFixture::withSchema($connection, false, static function (StorageTestPdo $db) use ($connection, $http, $reference): void {
     $pdoId = spl_object_id($connection);
     $probes = new NeumannProbeRepository($db);
     $sector = SectorCoordinates::origin();
@@ -154,6 +158,11 @@ LogbookSharingFixture::withSchema($connection, false, static function (StorageTe
     }
     verify($db->metrics->queries === 2, 'Counter missed a repeated execute()');
     seedCoverage($db);
+    if ($http) {
+        require __DIR__ . '/Support/LogbookHttpBenchmark.php';
+        benchmarkLogbookResponses($db, $pdoId, $reference);
+        return;
+    }
     echo "N owners pages | SCUT base | SCUT with visibility | local visibility alone\n";
     foreach ([10, 100, 1000] as $n) {
         foreach ([1, $n] as $owners) {
@@ -161,21 +170,22 @@ LogbookSharingFixture::withSchema($connection, false, static function (StorageTe
                 $expected = seedJournals($db, $n, $owners, $pages);
                 [$base] = measure($db, $pdoId, $n, fn() => $probes->findCoveredByScutNetworkId(2),
                     fn($rows) => verify(array_column($rows, 'id') === array_keys($expected), 'Base membership'));
-                [$scut, $networkSql] = measure($db, $pdoId, $n, fn() => $probes->findCoveredWithLogbookVisibility(2),
+                [$scut, $networkSql] = measure($db, $pdoId, $n, fn() => iterator_to_array($probes->coveredWithLogbookVisibility(2, 1)),
                     fn($rows) => verify(array_column($rows, 'hasPublicLogbook', 'id') === $expected, 'SCUT membership or visibility'));
-                [$local, $localSql] = measure($db, $pdoId, $n, fn() => $probes->localLogbookVisibility($sector),
+                [$local, $localSql] = measure($db, $pdoId, $n, fn() => $probes->localLogbookVisibility($sector, 1),
                     fn($rows) => verify($rows === $expected, 'Local membership or visibility'));
                 echo "$n $owners $pages | $base | $scut | $local\n";
             }
         }
     }
-    echo "Each selection used 1 execution, 1 existing connection, N rows, at most 6 parameters.\n";
-    explain($db, 'SCUT', $networkSql, ['network_id' => 2]);
-    explain($db, 'Local', $localSql, array_fill_keys(['current_x', 'current_y', 'current_z', 'target_x', 'target_y', 'target_z'], 0));
+    echo "Each selection used 1 execution, 1 existing connection, N rows, at most 8 parameters.\n";
+    $viewer = ['viewer_id' => 1, 'owner_viewer_id' => 1];
+    explain($db, 'SCUT', $networkSql, $viewer + ['network_id' => 2]);
+    explain($db, 'Local', $localSql, $viewer + array_fill_keys(['current_x', 'current_y', 'current_z', 'target_x', 'target_y', 'target_z'], 0));
     $db->metrics->onExecute = static function (int $id, string $sql) use (&$summarySql): void {
         $summarySql = $sql;
     };
     (new ProbeLogbookRepository($db))->listByProbe(1, publicOnly: true);
     $db->metrics->onExecute = null;
     explain($db, 'Summary', $summarySql, ['probe_id' => 1, 'limit' => 10, 'offset' => 0]);
-}, withScut: true);
+}, withScut: true, fullSchema: $http);

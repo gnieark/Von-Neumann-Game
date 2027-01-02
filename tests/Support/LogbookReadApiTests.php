@@ -218,8 +218,13 @@ require_once __DIR__ . '/LogbookSharingFixture.php';
         $list = "/api/probe/$author->id/logbook-pages";
         $detail = "$list/$entry->id";
         $before = $api->handle('GET', $list, $headers['David']);
+        $scan = $api->handle('GET', "/api/probe/$reader->id/sector", $headers['David']);
+        $test->assertEquals(200, $scan->status, "$moving degraded or stationary scan available");
         if ($moving !== 'reader') {
-            $test->assertEquals(false, $probes->localLogbookVisibility($target)[$author->id], "$moving destination cannot enable local discovery early");
+            $test->assertEquals(false, $probes->localLogbookVisibility($target, $reader->playerId)[$author->id], "$moving destination cannot enable local discovery early");
+            $test->assertEquals(false, array_column($scan->body['sector']['probes'], 'hasPublicLogbook', 'id')[$author->id], "$moving observable presence grants no early access");
+        } else {
+            $test->assert(!isset($scan->body['sector']['probes']), 'decelerating reader cannot discover destination presences');
         }
         if ($moving === 'authorDefault') {
             $test->assertEquals([], $before->body['pages'], 'a drone is suspended while its default probe is still away');
@@ -234,6 +239,8 @@ require_once __DIR__ . '/LogbookSharingFixture.php';
             $test->assertEquals(200, $api->handle('GET', $path, $headers['David'])->status, "$moving arrival opens access immediately");
         }
         $test->assertEquals('arrived', $movements->findById($movement->id)->status, 'the read persisted the arrival');
-        $test->assertEquals(true, $probes->localLogbookVisibility($target)[$author->id], "$moving local visibility follows the persisted arrival");
+        $test->assertEquals(true, $probes->localLogbookVisibility($target, $reader->playerId)[$author->id], "$moving local visibility follows the persisted arrival");
+        $scan = $api->handle('GET', '/api/probe/sector', $headers['David']);
+        $test->assertEquals(true, array_column($scan->body['sector']['probes'], 'hasPublicLogbook', 'id')[$author->id], "$moving local discovery after arrival");
     }
 })();

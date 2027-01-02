@@ -108,6 +108,10 @@ function bindOAuthRememberChoice() {
 }
 
 async function apiJson(path, options) {
+    return (await apiJsonWithHeaders(path, options)).data;
+}
+
+async function apiJsonWithHeaders(path, options) {
     const token = sessionToken();
     const response = await fetch(path, {
         ...options,
@@ -127,6 +131,7 @@ async function apiJson(path, options) {
             ? data.error.message
             : labels().requestDenied;
         const error = new Error(message);
+        error.status = response.status;
         if (data && data.error) {
             error.errorCode = data.error.code || "";
             error.details = data.error.details || {};
@@ -135,7 +140,7 @@ async function apiJson(path, options) {
         throw error;
     }
 
-    return data;
+    return {data, headers: response.headers};
 }
 
 function escapeHtml(value) {
@@ -799,6 +804,18 @@ function sectorAlerts(sector, messages) {
     }));
 }
 
+let navigationSectorRequest = 0;
+
+async function refreshNavigationSector() {
+    const path = probeApiPath("/sector");
+    const request = ++navigationSectorRequest;
+    const data = await apiJson(path, {"method": "GET"}).catch(() => null);
+    if (request === navigationSectorRequest && path === probeApiPath("/sector")) {
+        window.dispatchEvent(new CustomEvent("VNGSectorCoverage", {detail: data?.sector || null}));
+    }
+    return data;
+}
+
 async function syncNavigationWarnings() {
     if (document.body.dataset.authenticated !== "1") {
         return;
@@ -807,7 +824,7 @@ async function syncNavigationWarnings() {
     const messages = await loadI18n();
     const [messageData, sectorData, alertData] = await Promise.all([
         apiJson(probeApiPath("/messages") + "?status=unread&limit=50&offset=0", {"method": "GET"}).catch(() => null),
-        apiJson(probeApiPath("/sector"), {"method": "GET"}).catch(() => null),
+        refreshNavigationSector(),
         apiJson(probeApiPath("/alerts") + "?status=unread", {"method": "GET"}).catch(() => null),
     ]);
 
@@ -846,6 +863,7 @@ window.VNG = {
     ...(window.VNG || {}),
     acknowledgeSectorAlert,
     apiJson,
+    apiJsonWithHeaders,
     bindMetricDetails,
     coordinate,
     detailList,
@@ -862,6 +880,7 @@ window.VNG = {
     probeSelectorUnreachableLabel,
     probeApiPath,
     refreshProbeSelector,
+    refreshNavigationSector,
     renderUnreachableProbeTelemetry,
     renderMetrics,
     resetProbeListCache,

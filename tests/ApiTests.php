@@ -1106,18 +1106,18 @@ $test->assert(is_string($probeScript) && str_contains($probeScript, 'improvement
 $test->assert(is_string($probeScript) && str_contains($probeScript, 'installed.slice(0, 2)'), 'probe JS summarizes installed probe improvements after two entries');
 $test->assert(is_string($probeScript) && str_contains($probeScript, 'probe.model || probeSummary(probe.id)?.model || "generic"'), 'probe page displays the persisted probe model, including limited remote telemetry');
 $test->assert(is_string($probeTemplate) && str_contains($probeTemplate, 'id="probe-logbook"'), 'Probe template exposes the probe logbook panel');
-$test->assert(is_string($probeTemplate) && str_contains($probeTemplate, '<h3 class="probe-logbook-heading">Logbook</h3>'), 'Probe template exposes the Logbook panel heading');
-$test->assert(is_string($probeScript) && str_contains($probeScript, 'function logbookApiPath'), 'probe JS builds explicit probe-scoped logbook endpoints');
-$test->assert(is_string($probeScript) && str_contains($probeScript, '"/api/probe/" + encodeURIComponent(String(probeId)) + normalizedSuffix'), 'probe JS uses explicit probe ids for logbook API calls on / and /{probeId}');
+$test->assert(str_contains($probeTemplate, '{{t.logbookEmptyTitle}}</h3>'), 'Probe template localizes the Logbook panel heading');
+$test->assert(str_contains($probeTemplate, 'id="probe-logbook-suspend"') && str_contains($probeTemplate, 'id="probe-logbook-share"'), 'Probe template exposes sharing controls');
+$test->assert(str_contains($probeScript, 'explicitProbePatchPath(state.probeId) + suffix'), 'probe JS uses the captured probe id on / and /{probeId}');
 $test->assert(is_string($probeTemplate) && str_contains($probeTemplate, 'id="probe-movement-cancel"'), 'probe views expose movement cancellation during preparation');
 $test->assert(is_string($probeScript) && str_contains($probeScript, '(movement.phase || movement.status) === "preparing"'), 'probe JS only offers movement cancellation during the preparing phase');
 $test->assert(is_string($probeScript) && str_contains($probeScript, 'preparationEndsAt - Date.now()'), 'probe JS hides movement cancellation at the locally computed preparation deadline');
-$test->assert(is_string($probeScript) && str_contains($probeScript, 'ensureLogbookLoadedForCurrentProbe();'), 'probe JS loads the logbook lazily when the current probe is known');
-$test->assert(is_string($probeScript) && str_contains($probeScript, 'logbookLoading || logbookProbeId === probeId'), 'probe JS does not poll the logbook on regular probe refreshes');
-$test->assert(is_string($probeScript) && str_contains($probeScript, 'logbookContentHtml'), 'probe JS renders logbook content through an escaped multiline formatter');
-$test->assert(is_string($probeScript) && str_contains($probeScript, 'escaped.replace(/\\r\\n|\\r|\\n/g, "<br>")'), 'probe JS applies nl2br after escaping logbook content');
-$test->assert(is_string($probeScript) && str_contains($probeScript, 'await loadLatestLogbookPage();'), 'probe JS reloads the logbook after creating a page');
-$test->assert(is_string($probeScript) && str_contains($probeScript, 'await fetchLogbookPageAt(logbookState.offset);'), 'probe JS reloads the current logbook page after editing');
+$test->assert(str_contains($probeScript, 'ensureLogbookLoadedForCurrentProbe(data.probe, refresh)'), 'probe JS loads the logbook when the current probe is known');
+$test->assert(str_contains($probeScript, '(!state.loaded || refresh)'), 'probe JS does not poll pages on routine telemetry refreshes');
+$test->assert(str_contains($probeScript, 'body.textContent = page.content') && str_contains($appCss, 'white-space: pre-wrap'), 'logbook content preserves literal markup and line breaks');
+$test->assert(str_contains($probeScript, 'response.headers.get("ETag")') && str_contains($probeScript, '"If-Match": state.etag'), 'publishing uses the reviewed page version');
+$test->assert(str_contains($probeScript, 'suspendLogbookSharingOnContactLoss: enabled'), 'the selected probe stores the suspension choice');
+$test->assert(str_contains($probeScript, 'JSON.stringify({public: publish})'), 'sharing changes are independent of text edits');
 $test->assert(is_string($appCss) && str_contains($appCss, '.metric .metric-secondary'), 'probe metric CSS styles secondary metric text');
 $test->assert(is_string($appCss) && str_contains($appCss, '.probe-logbook-actions'), 'probe logbook CSS styles the action icon row');
 $test->assert(is_string($translatorSource) && str_contains($translatorSource, "'logbookEmptyContent' => 'Aucune note consignée pour cette sonde.'"), 'French translations include the empty logbook message');
@@ -4839,7 +4839,7 @@ $test->assertEquals(404, $missingDefaultProbe->status, 'PATCH /api/probe/{probeI
 
 $apiVersion = $kernel->handle('GET', '/api/version');
 $test->assertEquals(200, $apiVersion->status, 'GET /api/version is public');
-$test->assertEquals(163, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
+$test->assertEquals(164, $apiVersion->body['apiVersion'] ?? null, 'GET /api/version exposes the current API version');
 $alertProperties = $openApiDocument['components']['schemas']['ProbeDamageWarning']['properties'];
 $test->assert(in_array('scut_network_merged', $alertProperties['type']['enum'], true), 'OpenAPI declares the SCUT network merge alert');
 $test->assert(in_array('scut_merge', $alertProperties['phase']['enum'], true), 'OpenAPI declares the SCUT network merge phase');

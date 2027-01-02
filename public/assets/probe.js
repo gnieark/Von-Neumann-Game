@@ -13,15 +13,18 @@
     let probeList = null;
     let probeNotice = null;
     let currentProbeId = "";
-    let logbookProbeId = "";
-    let logbookLoading = false;
-    let logbookState = {
-        "page": null,
-        "offset": 0,
-        "total": 0,
-        "mode": "",
-        "notice": "",
-    };
+    let logbookState = newLogbookState("");
+    let logbookCoverage = null;
+
+    window.addEventListener("VNGSectorCoverage", ({detail}) => {
+        logbookCoverage = detail ? {
+            sector: window.VNG.coordinate(detail.relativeCoordinates),
+            status: detail.scutCoverageStatus,
+        } : null;
+        if (logbookState.probeId) {
+            renderLogbookSharing();
+        }
+    });
 
     function withVng(callback) {
         if (window.VNG) {
@@ -145,124 +148,122 @@
         }
     }
 
-    function resolveLogbookProbeId() {
-        const selected = typeof window.VNG.selectedProbeId === "function" ? window.VNG.selectedProbeId() : "";
+    const logbookNode = name => document.getElementById("probe-logbook-" + name);
+    const logbookText = key => translate("logbook" + key, "");
 
-        return currentProbeId || selected || "";
+    function logbookApiPath(state, suffix) {
+        return explicitProbePatchPath(state.probeId) + suffix;
     }
 
-    function logbookApiPath(suffix) {
-        const probeId = resolveLogbookProbeId();
-        if (!probeId) {
-            return "";
+    function logbookPagePath(state, page) {
+        return logbookApiPath(state, "/logbook-page/" + encodeURIComponent(page.id));
+    }
+
+    function logbookChanges() {
+        const form = logbookNode("form");
+        const changes = {};
+        for (const field of ["title", "content"]) {
+            const input = form.elements[field];
+            if (logbookState.mode === "create" || input.value !== input.defaultValue) {
+                changes[field] = input.value;
+            }
         }
-
-        const normalizedSuffix = suffix ? (String(suffix).startsWith("/") ? String(suffix) : "/" + String(suffix)) : "";
-
-        return "/api/probe/" + encodeURIComponent(String(probeId)) + normalizedSuffix;
-    }
-
-    function logbookContentHtml(content) {
-        const escaped = window.VNG.escapeHtml(content || "");
-
-        return escaped.replace(/\r\n|\r|\n/g, "<br>");
-    }
-
-    function logbookCurrentPosition() {
-        if (logbookState.total <= 0) {
-            return "";
-        }
-
-        return window.VNG.numberValue(logbookState.offset + 1) + "/" + window.VNG.numberValue(logbookState.total);
-    }
-
-    function setLogbookStatus(message, isError) {
-        const node = document.getElementById("probe-logbook-status");
-        if (!node) {
-            return;
-        }
-        node.hidden = !message;
-        node.textContent = message || "";
-        node.classList.toggle("probe-logbook-status-error", isError === true);
+        return changes;
     }
 
     function setLogbookForm(mode) {
-        const form = document.getElementById("probe-logbook-form");
-        if (!form) {
-            return;
+        const form = logbookNode("form");
+        logbookState.mode = mode;
+        logbookState.comparing = false;
+        form.hidden = !mode;
+        for (const field of ["title", "content"]) {
+            form.elements[field].readOnly = false;
+            form.elements[field].defaultValue = mode === "edit" ? logbookState.page[field].replace(/\r\n?/g, "\n") : "";
         }
-
-        logbookState.mode = mode || "";
-        if (!mode) {
-            form.hidden = true;
-            form.reset();
-            return;
-        }
-
-        const page = logbookState.page || {};
-        const titleInput = form.querySelector("input[name=\"title\"]");
-        const contentInput = form.querySelector("textarea[name=\"content\"]");
-        form.hidden = false;
-        form.dataset.mode = mode;
-        if (titleInput) {
-            titleInput.value = mode === "edit" ? String(page.title || "") : "";
-            titleInput.focus();
-        }
-        if (contentInput) {
-            contentInput.value = mode === "edit" ? String(page.content || "") : "";
+        form.reset();
+        if (mode) {
+            form.elements.title.focus();
         }
     }
 
-    function renderLogbook() {
-        const panel = document.getElementById("probe-logbook");
-        if (!panel) {
-            return;
-        }
+    function renderLogbookSharing() {
+        const state = logbookState;
+        const editing = Boolean(state.mode);
+        const creating = state.mode === "create";
+        const page = creating ? null : state.page;
+        const isPublic = page?.public === true;
+        const dirty = editing && Object.keys(logbookChanges()).length > 0;
+        const badge = logbookNode("visibility");
+        badge.hidden = !page && !creating;
+        badge.textContent = logbookText(isPublic ? "Public" : "Private");
+        badge.classList.toggle("is-public", isPublic);
 
-        const page = logbookState.page;
-        const hasPage = page && page.id;
-        const titleNode = document.getElementById("probe-logbook-title");
-        const contentNode = document.getElementById("probe-logbook-content");
-        const previousButton = document.getElementById("probe-logbook-prev");
-        const nextButton = document.getElementById("probe-logbook-next");
-        const addButton = document.getElementById("probe-logbook-add");
-        const editButton = document.getElementById("probe-logbook-edit");
-        const deleteButton = document.getElementById("probe-logbook-delete");
-
-        if (previousButton) {
-            previousButton.disabled = logbookLoading || logbookState.offset <= 0;
-        }
-        if (nextButton) {
-            nextButton.disabled = logbookLoading || logbookState.total <= 0 || logbookState.offset >= logbookState.total - 1;
-        }
-        if (addButton) {
-            addButton.disabled = logbookLoading || !resolveLogbookProbeId();
-        }
-        if (editButton) {
-            editButton.disabled = logbookLoading || !hasPage;
-        }
-        if (deleteButton) {
-            deleteButton.disabled = logbookLoading || !hasPage;
-        }
-
-        if (titleNode) {
-            titleNode.textContent = hasPage
-                ? String(page.title || translate("logbookUntitledPage", "Untitled log"))
-                : translate("logbookEmptyTitle", "Journal de bord");
-        }
-        if (contentNode) {
-            if (logbookLoading && !hasPage) {
-                contentNode.textContent = translate("logbookLoading", "Chargement du journal...");
-            } else if (hasPage) {
-                const position = logbookCurrentPosition();
-                contentNode.innerHTML = (position ? "<p class=\"probe-logbook-position\">" + window.VNG.escapeHtml(position) + "</p>" : "")
-                    + "<p class=\"probe-logbook-page-content\">" + logbookContentHtml(page.content || "") + "</p>";
-            } else {
-                contentNode.textContent = translate("logbookEmptyContent", "Aucune note consignée pour cette sonde.");
+        const share = logbookNode("share");
+        share.hidden = !page;
+        share.textContent = logbookText(isPublic ? "Withdraw" : "Publish");
+        share.disabled = state.busy || !state.available || (!isPublic && (dirty || state.conflict));
+        const scope = logbookNode("scope");
+        let text = "";
+        if (isPublic && state.available) {
+            const coverage = state.sector && state.sector === logbookCoverage?.sector ? logbookCoverage.status : null;
+            text = logbookText(coverage === "covered" ? "Network" : coverage === "uncovered" ? "Local" : "Unknown");
+            if (editing) {
+                text += " · " + logbookText("PublicEdit");
             }
+        } else if (dirty && !isPublic) {
+            text = logbookText("SaveFirst");
         }
+        scope.textContent = text;
+        scope.hidden = !text;
+        logbookNode("form").querySelector("button[type=submit]").disabled =
+            state.busy || !state.available || state.conflict || !dirty;
+    }
 
-        setLogbookStatus(logbookState.notice, false);
+    function renderLogbook() {
+        const state = logbookState;
+        const editing = Boolean(state.mode);
+        const blocked = state.busy || !state.available;
+        const page = state.page;
+        const suspend = logbookNode("suspend");
+        suspend.disabled = blocked || typeof state.suspend !== "boolean";
+        suspend.checked = state.suspend === true;
+        const list = logbookNode("list");
+        list.disabled = blocked || editing || !state.pages.length;
+        list.replaceChildren(...state.pages.map((item, index) => {
+            const offset = state.start + index;
+            const label = logbookText(item.public ? "Public" : "Private");
+            return new Option((offset + 1) + " · " + label + " · " + item.title, String(offset), false, offset === state.offset);
+        }));
+        logbookNode("prev").disabled = blocked || editing || state.offset <= 0;
+        logbookNode("next").disabled = blocked || editing || state.offset + 1 >= state.total;
+        logbookNode("add").disabled = blocked || editing || Boolean(state.conflict);
+        logbookNode("edit").disabled = blocked || editing || !page;
+        logbookNode("delete").disabled = blocked || editing || !page;
+        logbookNode("cancel").disabled = state.busy;
+        logbookNode("review").hidden = !state.conflict;
+        logbookNode("review").disabled = blocked;
+        const title = logbookNode("title");
+        title.textContent = state.mode === "create" ? logbookText("AddPage")
+            : page ? page.title : logbookText(state.busy ? "Loading" : "EmptyTitle");
+        const content = logbookNode("content");
+        content.hidden = editing && !state.comparing;
+        if (page) {
+            const position = document.createElement("p");
+            position.className = "probe-logbook-position";
+            position.textContent = (state.offset + 1) + "/" + state.total;
+            const body = document.createElement("p");
+            body.className = "probe-logbook-page-content";
+            body.textContent = page.content;
+            content.replaceChildren(position, body);
+        } else {
+            content.textContent = logbookText(state.busy ? "Loading" : state.available ? "EmptyContent" : "Unavailable");
+        }
+        const status = logbookNode("status");
+        const notice = state.blockReason || state.notice || state.conflict;
+        status.hidden = !notice;
+        status.textContent = notice ? logbookText(notice) : "";
+        status.classList.toggle("probe-logbook-status-error", Boolean(state.conflict || state.blockReason || state.notice === "Failed"));
+        renderLogbookSharing();
     }
 
     function scheduleRefresh(delayMs) {
@@ -650,182 +651,252 @@
         scheduleLiveMovementUpdates();
     }
 
-    async function fetchLogbookPageAt(offset) {
-        const listPath = logbookApiPath("/logbook-pages");
-        if (!listPath) {
-            logbookState.page = null;
-            logbookState.total = 0;
-            logbookState.offset = 0;
-            logbookState.notice = translate("logbookUnavailable", "Journal de bord indisponible.");
-            renderLogbook();
+    function newLogbookState(probeId) {
+        return {
+            probeId, page: null, etag: null, pages: [], start: 0, offset: 0, total: 0,
+            mode: "", busy: false, available: false, loaded: false, notice: "", conflict: "",
+        };
+    }
+
+    function currentLogbook(state) {
+        const selected = window.VNG.selectedProbeId();
+        return state === logbookState && (!selected || selected === state.probeId);
+    }
+
+    async function logbookAction(action) {
+        const state = logbookState;
+        if (!currentLogbook(state) || state.busy || !state.available) {
             return;
         }
-
-        logbookLoading = true;
+        const focus = document.activeElement;
+        state.busy = true;
+        state.notice = "";
         renderLogbook();
-
         try {
-            const list = await window.VNG.apiJson(listPath + "?limit=1&offset=" + encodeURIComponent(String(Math.max(0, offset))), {"method": "GET"});
-            const pagination = list && list.pagination ? list.pagination : {};
-            const total = Number(pagination.total || 0);
-            const safeTotal = Number.isFinite(total) ? Math.max(0, total) : 0;
-            const safeOffset = safeTotal > 0 ? Math.max(0, Math.min(Math.max(0, offset), safeTotal - 1)) : 0;
-            const summary = Array.isArray(list && list.pages) ? list.pages[0] : null;
-
-            logbookState.total = safeTotal;
-            logbookState.offset = safeOffset;
-            logbookState.notice = "";
-
-            if (safeTotal > 0 && safeOffset !== Number(pagination.offset || 0)) {
-                await fetchLogbookPageAt(safeOffset);
-                return;
-            }
-
-            if (safeTotal === 0 || !summary || !summary.id) {
-                logbookState.page = null;
-                logbookProbeId = resolveLogbookProbeId();
-                return;
-            }
-
-            const detail = await window.VNG.apiJson(logbookApiPath("/logbook-page/" + encodeURIComponent(String(summary.id))), {"method": "GET"});
-            logbookState.page = detail && detail.page ? detail.page : null;
-            logbookProbeId = resolveLogbookProbeId();
+            await action(state);
         } catch (error) {
-            logbookState.page = null;
-            logbookState.total = 0;
-            logbookState.offset = 0;
-            logbookState.notice = error && error.message ? error.message : translate("requestDenied", "Request denied");
+            if (error.status === 412) {
+                state.conflict = "Conflict";
+            } else if (error.errorCode === "probe_not_in_same_sector") {
+                state.available = false;
+                state.blockReason = "NoContact";
+            } else {
+                state.notice = "Failed";
+            }
+        } finally {
+            state.busy = false;
+            if (currentLogbook(state)) {
+                renderLogbook();
+                if (document.activeElement === document.body && focus?.closest("#probe-logbook")) {
+                    if (state.conflict) {
+                        logbookNode("review").focus();
+                    } else if (focus.closest("#probe-logbook-form") && !state.mode) {
+                        logbookNode("edit").focus();
+                    } else {
+                        focus.focus();
+                    }
+                }
+            }
+        }
+    }
+
+    function acceptLogbookPage(state, response) {
+        state.page = response.data.page;
+        state.etag = response.headers.get("ETag");
+        state.conflict = state.etag ? "" : "LoadingVersion";
+        const summary = state.pages.find(item => item.id === state.page.id);
+        if (summary) {
+            summary.title = state.page.title;
+            summary.public = state.page.public;
+        }
+    }
+
+    // Another tab may have corrected the text even while this tab was withdrawing it.
+    // Keep typed values, but compare future edits against the version returned with the new ETag.
+    function reconcileLogbookDraft(state) {
+        if (!currentLogbook(state) || state.mode !== "edit") {
+            return;
+        }
+        const changes = logbookChanges();
+        const form = logbookNode("form");
+        for (const field of ["title", "content"]) {
+            const input = form.elements[field];
+            input.defaultValue = state.page[field].replace(/\r\n?/g, "\n");
+            input.value = changes[field] ?? input.defaultValue;
+        }
+        state.comparing = true;
+        state.notice = "Compare";
+    }
+
+    function fetchLogbookDetail(state, page) {
+        return window.VNG.apiJsonWithHeaders(logbookPagePath(state, page), {method: "GET"});
+    }
+
+    // Only fetch the current block of titles. The initial selection is the latest page.
+    async function loadLogbookPage(state, offset = null) {
+        const size = 10;
+        const list = start => window.VNG.apiJson(logbookApiPath(state, "/logbook-pages?limit=" + size + "&offset=" + start));
+        let start = Math.floor((offset ?? 0) / size) * size;
+        let result = await list(start);
+        if (!currentLogbook(state) || !state.available) {
+            return;
+        }
+        const last = Math.max(0, result.pagination.total - 1);
+        offset = Math.min(offset ?? last, last);
+        if (offset < start || offset >= start + size) {
+            start = Math.floor(offset / size) * size;
+            result = await list(start);
+        }
+        const summary = result.pages[offset - start];
+        const detail = summary ? await fetchLogbookDetail(state, summary) : null;
+        if (!currentLogbook(state) || !state.available) {
+            return;
+        }
+        state.pages = result.pages;
+        if (detail) {
+            acceptLogbookPage(state, detail);
+        } else {
+            state.page = null;
+            state.conflict = "";
+        }
+        state.loaded = true;
+        state.start = start;
+        state.total = result.pagination.total;
+        state.offset = offset;
+    }
+
+    function ensureLogbookLoadedForCurrentProbe(probe, refresh) {
+        const changed = logbookState.probeId !== currentProbeId;
+        if (changed) {
+            logbookNode("dialog").close("cancel");
+            logbookState = newLogbookState(currentProbeId);
             setLogbookForm("");
-        } finally {
-            logbookLoading = false;
-            renderLogbook();
         }
-    }
-
-    async function loadLatestLogbookPage() {
-        const listPath = logbookApiPath("/logbook-pages");
-        if (!listPath) {
-            renderLogbook();
-            return;
+        const state = logbookState;
+        const summary = probeSummary(state.probeId);
+        if (!state.busy && (changed || refresh || state.suspend === undefined)) {
+            state.suspend = summary?.suspendLogbookSharingOnContactLoss;
         }
-
-        logbookLoading = true;
-        renderLogbook();
-        try {
-            const list = await window.VNG.apiJson(listPath + "?limit=1&offset=0", {"method": "GET"});
-            const total = Number(list && list.pagination ? list.pagination.total : 0);
-            const safeTotal = Number.isFinite(total) ? Math.max(0, total) : 0;
-            if (safeTotal <= 0) {
-                logbookState.page = null;
-                logbookState.total = 0;
-                logbookState.offset = 0;
-                logbookState.notice = "";
-                logbookProbeId = resolveLogbookProbeId();
-                return;
+        state.sector = window.VNG.coordinate(probe.sector?.relative || probe.movement?.origin);
+        const lost = probe.status === "out_of_scut_range";
+        state.available = Boolean(state.probeId) && !lost && !["dead", "trapped_by_black_hole"].includes(probe.status);
+        state.blockReason = state.available ? "" : lost ? "NoContact" : "Unavailable";
+        if (!state.available) {
+            logbookNode("dialog").close("cancel");
+            if (!state.mode) {
+                state.page = null;
+                state.pages = [];
+                state.loaded = false;
             }
-            await fetchLogbookPageAt(safeTotal - 1);
-        } catch (error) {
-            logbookState.page = null;
-            logbookState.total = 0;
-            logbookState.offset = 0;
-            logbookState.notice = error && error.message ? error.message : translate("requestDenied", "Request denied");
-            logbookProbeId = resolveLogbookProbeId();
-        } finally {
-            logbookLoading = false;
+        }
+        if (state.available && !state.mode && (!state.loaded || refresh)) {
+            logbookAction(s => loadLogbookPage(s, s.loaded ? s.offset : null));
+        } else {
             renderLogbook();
         }
-    }
-
-    function ensureLogbookLoadedForCurrentProbe() {
-        const probeId = resolveLogbookProbeId();
-        if (!probeId || logbookLoading || logbookProbeId === probeId) {
-            return;
-        }
-
-        setLogbookForm("");
-        logbookState.page = null;
-        logbookState.offset = 0;
-        logbookState.total = 0;
-        logbookState.notice = "";
-        renderLogbook();
-        loadLatestLogbookPage();
     }
 
     async function submitLogbookForm(event) {
         event.preventDefault();
         const form = event.currentTarget;
-        const mode = form.dataset.mode || logbookState.mode || "create";
-        const title = form.querySelector("input[name=\"title\"]")?.value || "";
-        const content = form.querySelector("textarea[name=\"content\"]")?.value || "";
-        const page = logbookState.page || {};
-        const endpoint = mode === "edit" && page.id
-            ? logbookApiPath("/logbook-page/" + encodeURIComponent(String(page.id)))
-            : logbookApiPath("/logbook-page");
-        const submit = form.querySelector("button[type=\"submit\"]");
-
-        if (!endpoint) {
+        const changes = logbookChanges();
+        if (!logbookState.mode || logbookState.conflict || !Object.keys(changes).length) {
             return;
         }
-        if (submit) {
-            submit.disabled = true;
-        }
+        await logbookAction(async state => {
+            const editing = state.mode === "edit";
+            const endpoint = editing ? logbookPagePath(state, state.page) : logbookApiPath(state, "/logbook-page");
+            form.elements.title.readOnly = form.elements.content.readOnly = true;
+            try {
+                const response = await window.VNG.apiJsonWithHeaders(endpoint, {
+                    method: editing ? "PATCH" : "POST",
+                    headers: editing ? {"If-Match": state.etag} : {},
+                    body: JSON.stringify(changes),
+                });
+                if (!currentLogbook(state) || !state.available) {
+                    return;
+                }
+                acceptLogbookPage(state, response);
+                setLogbookForm("");
+                if (!editing) {
+                    await loadLogbookPage(state);
+                }
+                state.notice = editing ? "Updated" : "Created";
+            } finally {
+                if (currentLogbook(state)) {
+                    form.elements.title.readOnly = form.elements.content.readOnly = false;
+                }
+            }
+        });
+    }
 
-        try {
-            await window.VNG.apiJson(endpoint, {
-                "method": mode === "edit" ? "PATCH" : "POST",
-                "body": JSON.stringify({"title": title, "content": content}),
-            });
-            setLogbookForm("");
-            const successNotice = mode === "edit"
-                ? translate("logbookUpdated", "Page mise à jour.")
-                : translate("logbookCreated", "Page ajoutée.");
-            if (mode === "edit") {
-                await fetchLogbookPageAt(logbookState.offset);
-            } else {
-                await loadLatestLogbookPage();
-            }
-            logbookState.notice = successNotice;
-            renderLogbook();
-        } catch (error) {
-            logbookState.notice = error && error.message ? error.message : translate("requestDenied", "Request denied");
-            renderLogbook();
-        } finally {
-            if (submit) {
-                submit.disabled = false;
-            }
+    function confirmLogbookAction(publish) {
+        const dialog = logbookNode("dialog");
+        logbookNode("question").textContent = logbookText(publish ? "PublishQuestion" : "DisableQuestion");
+        logbookNode("warning").textContent = publish
+            ? logbookText("PublishAudience") + "\n\n" + logbookText("PublishChanges")
+            : logbookText("DisableWarning");
+        logbookNode("confirm").textContent = logbookText(publish ? "Publish" : "Disable");
+        dialog.returnValue = "cancel";
+        return new Promise(resolve => {
+            dialog.addEventListener("close", () => resolve(dialog.returnValue === "confirm"), {once: true});
+            dialog.showModal();
+        });
+    }
+
+    async function changeLogbookVisibility(state) {
+        const page = state.page;
+        const publish = !page.public;
+        if (publish && (state.conflict || (state.mode && Object.keys(logbookChanges()).length))) {
+            return;
+        }
+        if (publish && !await confirmLogbookAction(true)) {
+            return;
+        }
+        if (!currentLogbook(state) || !state.available) {
+            return;
+        }
+        const response = await window.VNG.apiJsonWithHeaders(logbookPagePath(state, page), {
+            method: "PATCH",
+            headers: publish ? {"If-Match": state.etag} : {},
+            body: JSON.stringify({public: publish}),
+        });
+        if (!currentLogbook(state) || !state.available) {
+            return;
+        }
+        acceptLogbookPage(state, response);
+        state.notice = publish ? "Published" : "Withdrawn";
+        if (page.title !== state.page.title || page.content !== state.page.content) {
+            reconcileLogbookDraft(state);
         }
     }
 
-    async function deleteCurrentLogbookPage() {
-        const page = logbookState.page || {};
-        if (!page.id || !window.confirm(translate("logbookDeleteConfirm", "Supprimer cette page du journal ?"))) {
+    async function changeLogbookSuspension(state) {
+        const enabled = !state.suspend;
+        if (!enabled && !await confirmLogbookAction(false)) {
             return;
         }
-
-        const endpoint = logbookApiPath("/logbook-page/" + encodeURIComponent(String(page.id)));
-        if (!endpoint) {
+        if (!currentLogbook(state) || !state.available) {
             return;
         }
-
-        try {
-            await window.VNG.apiJson(endpoint, {"method": "DELETE"});
-            setLogbookForm("");
-            const successNotice = translate("logbookDeleted", "Page supprimée.");
-            if (logbookState.total <= 1) {
-                logbookState.page = null;
-                logbookState.total = 0;
-                logbookState.offset = 0;
-                logbookState.notice = successNotice;
-                renderLogbook();
-                return;
-            }
-            await fetchLogbookPageAt(Math.max(0, Math.min(logbookState.offset, logbookState.total - 2)));
-            logbookState.notice = successNotice;
-            renderLogbook();
-        } catch (error) {
-            logbookState.notice = error && error.message ? error.message : translate("requestDenied", "Request denied");
-            renderLogbook();
+        const data = await patchProbe(state.probeId, {suspendLogbookSharingOnContactLoss: enabled});
+        if (!currentLogbook(state)) {
+            return;
         }
+        probeList = data;
+        state.suspend = probeSummary(state.probeId).suspendLogbookSharingOnContactLoss;
+        state.notice = "SettingSaved";
+        await window.VNG.refreshProbeSelector(data);
+    }
+
+    async function deleteCurrentLogbookPage(state) {
+        if (!window.confirm(logbookText("DeleteConfirm"))) {
+            return;
+        }
+        await window.VNG.apiJson(logbookPagePath(state, state.page), {method: "DELETE"});
+        state.page = null;
+        await loadLogbookPage(state, state.offset);
+        state.notice = "Deleted";
     }
 
     function renderProbeError(error) {
@@ -905,11 +976,16 @@
         }
     }
 
-    async function loadProbe() {
+    async function loadProbe(refresh = false) {
         if (loadInProgress) {
             return;
         }
 
+        const selected = window.VNG.selectedProbeId();
+        if (refresh) {
+            window.VNG.resetProbeListCache();
+            window.VNG.refreshNavigationSector();
+        }
         loadInProgress = true;
         clearRefreshTimer();
         clearMovementTimer();
@@ -919,9 +995,13 @@
                 window.VNG.apiJson(window.VNG.probeApiPath(""), {"method": "GET"}),
                 window.VNG.loadProbeList ? window.VNG.loadProbeList() : Promise.resolve(null),
             ]);
+            if (selected !== window.VNG.selectedProbeId()) {
+                scheduleRefresh(MIN_REFRESH_MS);
+                return;
+            }
             probeList = listed;
             renderProbeMetrics(data);
-            ensureLogbookLoadedForCurrentProbe();
+            ensureLogbookLoadedForCurrentProbe(data.probe, refresh);
             scheduleRefresh(window.VNG.nextRefreshDelay(data, DEFAULT_REFRESH_MS, MIN_REFRESH_MS, REFRESH_CUSHION_MS));
         } catch (error) {
             renderProbeError(error);
@@ -933,7 +1013,7 @@
 
     function bindRefreshButton() {
         document.querySelector("[data-refresh=\"probe\"]")?.addEventListener("click", () => {
-            loadProbe();
+            loadProbe(true);
         });
     }
 
@@ -942,35 +1022,36 @@
     }
 
     function bindLogbook() {
-        const panel = document.getElementById("probe-logbook");
-        if (!panel || panel.dataset.logbookBound === "1") {
-            return;
+        logbookNode("prev").addEventListener("click", () => logbookAction(s => loadLogbookPage(s, s.offset - 1)));
+        logbookNode("next").addEventListener("click", () => logbookAction(s => loadLogbookPage(s, s.offset + 1)));
+        logbookNode("list").addEventListener("change", event => {
+            const offset = Number(event.target.value);
+            logbookAction(s => loadLogbookPage(s, offset));
+        });
+        for (const [button, mode] of [["add", "create"], ["edit", "edit"], ["cancel", ""]]) {
+            logbookNode(button).addEventListener("click", () => {
+                const previous = logbookState.mode;
+                setLogbookForm(mode);
+                logbookState.notice = "";
+                renderLogbook();
+                if (!mode) {
+                    logbookNode(previous === "edit" ? "edit" : "add").focus();
+                }
+            });
         }
-        panel.dataset.logbookBound = "1";
-
-        document.getElementById("probe-logbook-prev")?.addEventListener("click", () => {
-            setLogbookForm("");
-            fetchLogbookPageAt(Math.max(0, logbookState.offset - 1));
-        });
-        document.getElementById("probe-logbook-next")?.addEventListener("click", () => {
-            setLogbookForm("");
-            fetchLogbookPageAt(Math.min(logbookState.total - 1, logbookState.offset + 1));
-        });
-        document.getElementById("probe-logbook-add")?.addEventListener("click", () => {
-            setLogbookForm("create");
-        });
-        document.getElementById("probe-logbook-edit")?.addEventListener("click", () => {
-            if (logbookState.page && logbookState.page.id) {
-                setLogbookForm("edit");
+        logbookNode("delete").addEventListener("click", () => logbookAction(deleteCurrentLogbookPage));
+        logbookNode("form").addEventListener("submit", submitLogbookForm);
+        logbookNode("form").addEventListener("input", renderLogbookSharing);
+        logbookNode("suspend").addEventListener("change", () => logbookAction(changeLogbookSuspension));
+        logbookNode("share").addEventListener("click", () => logbookAction(changeLogbookVisibility));
+        logbookNode("review").addEventListener("click", () => logbookAction(async state => {
+            const response = await fetchLogbookDetail(state, state.page);
+            if (!currentLogbook(state) || !state.available) {
+                return;
             }
-        });
-        document.getElementById("probe-logbook-delete")?.addEventListener("click", () => {
-            deleteCurrentLogbookPage();
-        });
-        document.getElementById("probe-logbook-cancel")?.addEventListener("click", () => {
-            setLogbookForm("");
-        });
-        document.getElementById("probe-logbook-form")?.addEventListener("submit", submitLogbookForm);
+            acceptLogbookPage(state, response);
+            reconcileLogbookDraft(state);
+        }));
     }
 
     function bindProbeIdentity() {

@@ -42,16 +42,30 @@
     </div>
     <div id="probe-identity" class="probe-identity" aria-live="polite"></div>
     <p id="sector-context" class="sector-context" hidden></p>
-    <h3 class="probe-logbook-heading">Logbook</h3>
-    <section id="probe-logbook" class="probe-logbook" aria-live="polite">
+    <h3 id="probe-logbook-heading" class="probe-logbook-heading">{{t.logbookEmptyTitle}}</h3>
+    <section id="probe-logbook" class="probe-logbook" aria-labelledby="probe-logbook-heading">
+        <div class="probe-logbook-setting">
+            <label><input id="probe-logbook-suspend" type="checkbox" disabled aria-describedby="probe-logbook-help">{{t.logbookSuspend}}</label>
+            <p id="probe-logbook-help">{{t.logbookSuspendHelp}}</p>
+        </div>
         <div class="probe-logbook-actions sector-context">
             <button id="probe-logbook-prev" class="icon-button probe-logbook-button" type="button" title="{{t.logbookPreviousPage}}" aria-label="{{t.logbookPreviousPage}}" disabled>‹</button>
+            <select id="probe-logbook-list" aria-label="{{t.logbookPages}}" disabled></select>
             <button id="probe-logbook-next" class="icon-button probe-logbook-button" type="button" title="{{t.logbookNextPage}}" aria-label="{{t.logbookNextPage}}" disabled>›</button>
-            <button id="probe-logbook-add" class="icon-button probe-logbook-button" type="button" title="{{t.logbookAddPage}}" aria-label="{{t.logbookAddPage}}">+</button>
+            <button id="probe-logbook-add" class="icon-button probe-logbook-button" type="button" title="{{t.logbookAddPage}}" aria-label="{{t.logbookAddPage}}" disabled>+</button>
             <button id="probe-logbook-edit" class="icon-button probe-logbook-button" type="button" title="{{t.logbookEditPage}}" aria-label="{{t.logbookEditPage}}" disabled>✎</button>
             <button id="probe-logbook-delete" class="icon-button probe-logbook-button" type="button" title="{{t.logbookDeletePage}}" aria-label="{{t.logbookDeletePage}}" disabled>×</button>
         </div>
-        <p id="probe-logbook-title" class="sector-summary probe-logbook-title">{{t.logbookLoading}}</p>
+        <div class="sector-summary probe-logbook-title">
+            <div class="probe-logbook-caption">
+                <strong id="probe-logbook-title">{{t.logbookLoading}}</strong>
+                <span id="probe-logbook-visibility" hidden></span>
+                <button id="probe-logbook-share" type="button" hidden></button>
+            </div>
+            <p id="probe-logbook-scope" hidden></p>
+        </div>
+        <p id="probe-logbook-status" class="probe-logbook-status" role="status" hidden></p>
+        <button id="probe-logbook-review" type="button" hidden>{{t.logbookReview}}</button>
         <div id="probe-logbook-content" class="probe-logbook-content">{{t.logbookLoading}}</div>
         <form id="probe-logbook-form" class="probe-logbook-form" hidden>
             <label>{{t.logbookTitle}}<input name="title" maxlength="120" required></label>
@@ -61,6 +75,15 @@
                 <button type="button" id="probe-logbook-cancel">{{t.cancel}}</button>
             </div>
         </form>
-        <p id="probe-logbook-status" class="probe-logbook-status" hidden></p>
+        <dialog id="probe-logbook-dialog" class="api-key-dialog" aria-labelledby="probe-logbook-question" aria-describedby="probe-logbook-warning">
+            <form method="dialog">
+                <h2 id="probe-logbook-question"></h2>
+                <p id="probe-logbook-warning"></p>
+                <div class="probe-logbook-form-actions">
+                    <button value="cancel" autofocus>{{t.cancel}}</button>
+                    <button value="confirm" id="probe-logbook-confirm"></button>
+                </div>
+            </form>
+        </dialog>
     </section>
 </article>

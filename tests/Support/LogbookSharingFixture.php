@@ -9,20 +9,26 @@ use VonNeumannGame\Repository\PlayerRepository;
 use VonNeumannGame\Repository\ProbeDamageWarningRepository;
 use VonNeumannGame\Repository\ScutNetworkRepository;
 use VonNeumannGame\Repository\ScutRelayRepository;
+use VonNeumannGame\Repository\StorageContainerRepository;
 use VonNeumannGame\Sector\SectorCoordinates;
 use VonNeumannGame\Service\ScutNetworkService;
 
 final class LogbookSharingFixture
 {
-    /** Alice on A, her drone on A and B, Bob on B, Chloé and David together outside both networks. */
-    public static function api(string $root): array
+    public static function factory(string $root): AppFactory
     {
         mkdir("$root/config", 0700, true);
         foreach (['app' => ['universePath' => 'universe'], 'redis' => ['rateLimit' => ['enabled' => false]],
             'gameplay' => [], 'universe' => [], 'database' => ['driver' => 'sqlite', 'path' => 'game.sqlite']] as $name => $config) {
             file_put_contents("$root/config/$name.json", json_encode($config, JSON_THROW_ON_ERROR));
         }
-        $factory = new AppFactory($root);
+        return new AppFactory($root);
+    }
+
+    /** Alice on A, her drone on A and B, Bob on B, Chloé and David together outside both networks. */
+    public static function api(string $root): array
+    {
+        $factory = self::factory($root);
         $db = $factory->pdo(initializeSchema: true);
         $players = new PlayerRepository($db);
         $probes = new NeumannProbeRepository($db);
@@ -39,24 +45,31 @@ final class LogbookSharingFixture
             $headers[$name] = ['Authorization' => 'Bearer ' . $auth->createSessionForPlayer($player)['token']];
         }
         $ships['drone'] = $probes->createForPlayer($ships['Alice']->playerId, 'Drone', $center);
+        $containers = new StorageContainerRepository($db);
+        foreach ($ships as $ship) {
+            $containers->ensureCoreContainer($ship);
+        }
         return [$factory->apiKernel($db), $db, $ships, $headers, $scut];
     }
 
     /** Keep foreign keys active and isolate each run, including on the development MariaDB. */
-    public static function withSchema(PDO $connection, bool $legacy, callable $test, bool $withScut = false): void
+    public static function withSchema(PDO $connection, bool $legacy, callable $test, bool $withScut = false, bool $fullSchema = false): void
     {
-        $prefix = 'logbook_test_' . bin2hex(random_bytes(6)) . '_';
+        $prefix = 'log_' . bin2hex(random_bytes(6)) . '_';
+        $schema = new SchemaInitializer($connection->getAttribute(PDO::ATTR_DRIVER_NAME));
+        $statements = (new ReflectionMethod($schema, 'statements'))->invoke($schema);
         $tables = [];
         $names = ['sector_effect_locks', 'players', 'neumann_probes', 'probe_operation_gates', 'probe_logbook_pages'];
         if ($withScut) {
             array_push($names, 'probe_movements', 'scut_networks', 'scut_relays', 'scut_covered_sectors');
         }
-        foreach ($names as $name) {
-            $tables[$name] = $prefix . $name;
+        foreach ($statements as $sql) {
+            if (preg_match('/^CREATE TABLE IF NOT EXISTS (\w+)/', $sql, $match)
+                && ($fullSchema || in_array($match[1], $names, true))) {
+                $tables[$match[1]] = $prefix . $match[1];
+            }
         }
         $db = new StorageTestPdo($connection, $tables);
-        $schema = new SchemaInitializer($db->getAttribute(PDO::ATTR_DRIVER_NAME));
-        $statements = (new ReflectionMethod($schema, 'statements'))->invoke($schema);
         try {
             foreach ($statements as $sql) {
                 if (!preg_match('/^(?:CREATE TABLE IF NOT EXISTS |CREATE (?:UNIQUE )?INDEX IF NOT EXISTS \w+ ON )(\w+)/', $sql, $match)

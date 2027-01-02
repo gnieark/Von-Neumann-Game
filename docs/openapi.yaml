@@ -2,7 +2,7 @@ openapi: 3.0.3
 # Internal SQL stock lifecycle/forgotten-Manny migration does not alter public stock representations.
 info:
   title: Von Neumann Game API
-  version: '163'
+  version: '164'
   description: >
     Authenticated endpoints are rate-limited per bearer token using a shared
     sliding window. Whenever the rate limiter is consulted and available,
@@ -390,7 +390,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiVersionResponse'
               example:
-                apiVersion: 163
+                apiVersion: 164
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
   /api/session:
@@ -1615,6 +1615,7 @@ paths:
     get:
       tags: [scut]
       summary: Inspect a SCUT relay network covering the current probe
+      description: Each network.probes entry includes hasPublicLogbook for the selected probe as reader. Pass its probeId as readerProbeId when opening a journal.
       parameters:
         - $ref: '#/components/parameters/ScutNetworkId'
       responses:
@@ -2196,6 +2197,8 @@ paths:
         every observing probe must be present locally. A wake-up removes these entries.
         Moving missiles are returned as detailed missile objects; targetsCurrentProbe
         identifies those whose declared target is the observing probe.
+        Each detected sector.probes entry includes hasPublicLogbook for the observing
+        probe as reader. Use its probeId as readerProbeId when opening a journal.
       tags: [sectors]
       summary: Get observable probe sector and onboard inventory
       parameters:
@@ -4350,6 +4353,7 @@ paths:
     get:
       tags: [default probe]
       summary: Inspect a SCUT relay network covering the current probe
+      description: Each network.probes entry includes hasPublicLogbook for the default probe as reader.
       parameters:
         - $ref: '#/components/parameters/ScutNetworkId'
       responses:
@@ -4784,6 +4788,8 @@ paths:
         detailed `missile` objects. `targetsCurrentProbe` identifies missiles
         whose declared target is that probe. Degraded scans retain known SCUT
         coverage and always include `scutCoverageStatus`.
+        Each detected sector.probes entry includes hasPublicLogbook for the default
+        probe as reader, including in sectors without SCUT coverage.
       responses:
         '200':
           description: Current sector summary and probe inventory
@@ -9585,12 +9591,18 @@ components:
           type: array
           items:
             type: object
-            required: [id, name, sector]
+            required: [id, name, sector, hasPublicLogbook]
             properties:
               id:
                 type: integer
               name:
                 type: string
+              hasPublicLogbook:
+                type: boolean
+                description: >
+                  True when the reader can currently read at least one public page.
+                  False for suspended sharing, unavailable authors and journals without
+                  public pages. The author's control link may use a different network.
               sector:
                 type: object
                 required: [relative]
@@ -9734,7 +9746,7 @@ components:
           type: boolean
     SectorProbePresence:
       type: object
-      required: [id, name, status, moving, owned]
+      required: [id, name, status, moving, owned, hasPublicLogbook]
       properties:
         id:
           type: integer
@@ -9749,6 +9761,12 @@ components:
         owned:
           type: boolean
           description: True when the detected probe belongs to the authenticated player.
+        hasPublicLogbook:
+          type: boolean
+          description: >
+            True when the observing probe can currently read at least one public page.
+            Being in the same sector suffices without SCUT unless sharing is suspended.
+            Detecting a moving probe at its destination does not grant early access.
     SectorObject:
       type: object
       required: [type, name, summary]

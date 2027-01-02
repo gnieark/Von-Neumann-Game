@@ -1277,16 +1277,65 @@ button.account-menu-item {
 
 .probe-logbook {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0;
     margin-top: 16px;
 }
 
+.probe-logbook [hidden] {
+    display: none;
+}
+
+.probe-logbook-setting {
+    padding-bottom: 20px;
+}
+
+.probe-logbook-setting label {
+    grid-template-columns: auto 1fr;
+    gap: 10px;
+    align-items: start;
+    color: var(--text);
+    cursor: pointer;
+}
+
+.probe-logbook-setting input {
+    width: 18px;
+    min-height: 18px;
+    margin: 0;
+    accent-color: var(--cold);
+}
+
+.probe-logbook-setting p {
+    margin: 6px 0 0 28px;
+    color: #b6c1c4;
+    font-size: .9rem;
+    line-height: 1.45;
+}
+
 .probe-logbook-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     min-height: 50px;
     margin-top: 0;
+}
+
+.probe-logbook-actions select {
+    flex: 1 1 180px;
+    min-width: 0;
+    text-overflow: ellipsis;
+}
+
+@media (max-width: 600px) {
+    .probe-logbook-actions select {
+        order: -1;
+        flex-basis: 100%;
+    }
+
+    .probe-logbook-actions {
+        justify-content: space-between;
+    }
 }
 
 .probe-logbook-button {
@@ -1300,6 +1349,48 @@ button.account-menu-item {
     border-radius: 0;
     color: #e6ff99;
     font-size: 1.05rem;
+}
+
+.probe-logbook-caption {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    overflow-wrap: anywhere;
+}
+
+#probe-logbook-visibility {
+    padding: 2px 8px;
+    border: 1px solid currentColor;
+    border-radius: 3px;
+    color: var(--cold);
+    font-size: .84rem;
+}
+
+#probe-logbook-visibility.is-public {
+    color: #e6ff99;
+}
+
+#probe-logbook-share {
+    margin-left: auto;
+    padding: 6px 12px;
+    font: .94rem Arial, sans-serif;
+}
+
+#probe-logbook-scope {
+    margin: 6px 0 0;
+    color: #c9dbcb;
+    font-size: .9rem;
+    font-weight: normal;
+}
+
+#probe-logbook-warning {
+    white-space: pre-line;
+}
+
+#probe-logbook-review {
+    justify-self: start;
+    margin-bottom: 10px;
 }
 
 .probe-logbook-content {
@@ -1328,10 +1419,12 @@ button.account-menu-item {
 
 .probe-logbook-page-content {
     margin: 0;
+    white-space: pre-wrap;
 }
 
 .probe-logbook-form {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
     padding: 12px 14px;
     border: 1px solid rgba(99, 150, 115, .34);
@@ -1355,8 +1448,11 @@ button.account-menu-item {
 }
 
 .probe-logbook-status {
-    margin: 8px 0 0;
-    color: var(--muted);
+    margin: 0;
+    padding: 8px 14px;
+    border-inline: 1px solid rgba(99, 150, 115, .34);
+    background: #101c16;
+    color: #b6c1c4;
     font-size: .9rem;
 }
 

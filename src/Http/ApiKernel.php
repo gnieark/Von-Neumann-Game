@@ -62,7 +62,7 @@ use VonNeumannGame\Sector\SectorGrid;
 final class ApiKernel
 {
     /** Bump when the public API contract changes. */
-    public const API_VERSION = 163;
+    public const API_VERSION = 164;
     private ?ApiRouter $router = null;
     private ?ForumApiController $forumController = null;
     private ?ProbeManniesApiController $probeManniesController = null;
@@ -2984,16 +2984,15 @@ final class ApiKernel
             ),
             $this->scut->relaySummariesForNetwork($network->id),
         );
-        $probes = array_map(
-            static fn(NeumannProbe $coveredProbe): array => [
-                'id' => $coveredProbe->id,
-                'name' => $coveredProbe->name,
-                'sector' => [
-                    'relative' => $frame->globalToRelative($coveredProbe->currentSector),
-                ],
-            ],
-            $this->scut->probesCoveredByNetwork($network->id),
-        );
+        $probes = [];
+        foreach ($this->probes->coveredWithLogbookVisibility($network->id, $player->id) as $covered) {
+            $probes[] = [
+                'id' => $covered['id'],
+                'name' => $covered['name'],
+                'sector' => ['relative' => $frame->globalToRelative($covered['sector'])],
+                'hasPublicLogbook' => $covered['hasPublicLogbook'],
+            ];
+        }
 
         return new ApiResponse(200, [
             'network' => $this->scutNetworkArray($network) + [
@@ -3041,6 +3040,11 @@ final class ApiKernel
 
         $observedProbes = $this->observedProbePresence($probe, $observableSector);
         if ($observedProbes !== []) {
+            // Resolve contact only after all candidate movements (including arrivals) have been refreshed.
+            $visibility = $this->probes->localLogbookVisibility($observableSector, $probe->playerId);
+            foreach ($observedProbes as $index => $presence) {
+                $observedProbes[$index]['hasPublicLogbook'] = $visibility[$presence['id']] ?? false;
+            }
             $observation['probes'] = $observedProbes;
         }
 

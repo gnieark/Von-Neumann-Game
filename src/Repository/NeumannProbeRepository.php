@@ -171,9 +171,9 @@ final class NeumannProbeRepository
      *
      * @return array<int, bool> public visibility by candidate id
      */
-    public function localLogbookVisibility(SectorCoordinates $sector): array
+    public function localLogbookVisibility(SectorCoordinates $sector, int $viewerPlayerId): array
     {
-        $stmt = $this->observableCandidates($sector, 'p.id, ' . $this->publicLogbookSql(local: true));
+        $stmt = $this->observableCandidates($sector, 'p.id, ' . $this->publicLogbookSql(local: true), $viewerPlayerId);
         $visibility = [];
         while ($row = $stmt->fetch()) {
             $visibility[(int) $row['id']] = (bool) $row['has_public_logbook'];
@@ -181,7 +181,7 @@ final class NeumannProbeRepository
         return $visibility;
     }
 
-    private function observableCandidates(SectorCoordinates $sector, string $columns): PDOStatement
+    private function observableCandidates(SectorCoordinates $sector, string $columns, ?int $viewerPlayerId = null): PDOStatement
     {
         // Match the generated column on MySQL and the partial index predicate on SQLite.
         $activeMovement = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
@@ -208,7 +208,7 @@ final class NeumannProbeRepository
             'target_x' => $sector->getX(),
             'target_y' => $sector->getY(),
             'target_z' => $sector->getZ(),
-        ]);
+        ] + $this->viewerParameters($viewerPlayerId));
 
         return $stmt;
     }
@@ -261,27 +261,26 @@ final class NeumannProbeRepository
 
     /**
      * The caller must have checked the reader's access to this network.
-     * @return list<array{id:int, name:string, sector:SectorCoordinates, hasPublicLogbook:bool}>
+     * @return \Generator<int, array{id:int, name:string, sector:SectorCoordinates, hasPublicLogbook:bool}>
      */
-    public function findCoveredWithLogbookVisibility(int $networkId): array
+    public function coveredWithLogbookVisibility(int $networkId, int $viewerPlayerId): \Generator
     {
         $stmt = $this->coveredProbes(
             $networkId,
             'p.id, p.name, p.sector_x, p.sector_y, p.sector_z, ' . $this->publicLogbookSql(local: false),
+            $viewerPlayerId,
         );
-        $rows = [];
         while ($row = $stmt->fetch()) {
-            $rows[] = [
+            yield [
                 'id' => (int) $row['id'],
                 'name' => $row['name'],
                 'sector' => new SectorCoordinates((int) $row['sector_x'], (int) $row['sector_y'], (int) $row['sector_z']),
                 'hasPublicLogbook' => (bool) $row['has_public_logbook'],
             ];
         }
-        return $rows;
     }
 
-    private function coveredProbes(int $networkId, string $columns): PDOStatement
+    private function coveredProbes(int $networkId, string $columns, ?int $viewerPlayerId = null): PDOStatement
     {
         $stmt = $this->pdo->prepare(
             "SELECT $columns
@@ -295,8 +294,13 @@ final class NeumannProbeRepository
                 AND p.sector_y = sectors.sector_y AND p.sector_z = sectors.sector_z
              ORDER BY p.id ASC"
         );
-        $stmt->execute(['network_id' => $networkId]);
+        $stmt->execute(['network_id' => $networkId] + $this->viewerParameters($viewerPlayerId));
         return $stmt;
+    }
+
+    private function viewerParameters(?int $playerId): array
+    {
+        return $playerId === null ? [] : ['viewer_id' => $playerId, 'owner_viewer_id' => $playerId];
     }
 
     /** CASE keeps the control-link lookup off the path for private or unrestricted journals. */
@@ -308,8 +312,13 @@ final class NeumannProbeRepository
         return "CASE
             WHEN p.status IN ($terminal) THEN 0
             WHEN NOT EXISTS (SELECT 1 FROM probe_logbook_pages l WHERE l.probe_id = p.id AND l.public = 1) THEN 0
+            WHEN NOT EXISTS (
+                SELECT 1 FROM players viewer
+                JOIN neumann_probes main ON main.id = viewer.default_probe_id AND main.player_id = viewer.id
+                WHERE viewer.id = :viewer_id AND main.status NOT IN ($terminal)
+            ) THEN 0
             $readerCheck
-            WHEN p.suspend_logbook_sharing_on_contact_loss = 0 THEN 1
+            WHEN p.suspend_logbook_sharing_on_contact_loss = 0 AND p.player_id <> :owner_viewer_id THEN 1
             ELSE EXISTS (
                 SELECT 1 FROM players owner
                 WHERE owner.id = p.player_id AND (owner.default_probe_id = p.id OR EXISTS (
